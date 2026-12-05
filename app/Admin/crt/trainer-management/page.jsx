@@ -10,6 +10,7 @@ import { ArrowLeft, UserCog, UserPlus, X, RefreshCw, Pencil, Trash2, Lock, Unloc
 import { crtTrainerCollectionSegments, crtTrainerDocSegments } from "@/lib/collegeTenantFirestore";
 import { tenantSegments } from "@/lib/tenantPath";
 import { enrichCrtCoursesWithSubjectType } from "@/lib/crtCourseSubjectType";
+import { makeAuthenticatedRequest } from "@/lib/authUtils";
 
 /** Must match default in /api/create-trainer (Auth + Firestore `trainerPassword`). */
 const DEFAULT_TRAINER_PASSWORD = "VaweTrainer@2025";
@@ -508,7 +509,7 @@ export default function CRTTrainerManagementPage() {
   };
 
   const syncTrainerDoc = async (uid, trainerData) => {
-    const res = await fetch("/api/sync-trainer-doc", {
+    const res = await makeAuthenticatedRequest("/api/sync-trainer-doc", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -535,7 +536,7 @@ export default function CRTTrainerManagementPage() {
     setSubmitting(true);
     setPendingSync(null);
     try {
-      const res = await fetch("/api/create-trainer", {
+      const res = await makeAuthenticatedRequest("/api/create-trainer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -629,7 +630,7 @@ export default function CRTTrainerManagementPage() {
     }
     setSubmitting(true);
     try {
-      const res = await fetch("/api/update-trainer", {
+      const res = await makeAuthenticatedRequest("/api/update-trainer", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -674,7 +675,7 @@ export default function CRTTrainerManagementPage() {
     }
     setLockingId(trainer.id);
     try {
-      const res = await fetch("/api/update-trainer-status", {
+      const res = await makeAuthenticatedRequest("/api/update-trainer-status", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: trainer.id, active: locked }),
@@ -732,7 +733,7 @@ export default function CRTTrainerManagementPage() {
         );
         await firestoreHelpers.deleteDoc(trainerRef);
       }
-      const res = await fetch(`/api/delete-trainer?uid=${encodeURIComponent(trainer.id)}`, {
+      const res = await makeAuthenticatedRequest(`/api/delete-trainer?uid=${encodeURIComponent(trainer.id)}`, {
         method: "DELETE",
       });
       const data = await res.json();

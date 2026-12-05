@@ -229,7 +229,7 @@ export default function POManagementPage() {
       setSavingPo(true);
       let defaultPassword = null;
 
-      const res = await fetch("/api/create-po-user", {
+      const res = await makeAuthenticatedRequest("/api/create-po-user", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

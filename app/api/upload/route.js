@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { initializeApp, getApps } from "firebase/app";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 // Firebase config
 const firebaseConfig = {
@@ -17,7 +18,7 @@ const firebaseConfig = {
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApps()[0];
 const storage = getStorage(app);
 
-export async function POST(request) {
+async function uploadHandler(request) {
   try {
     // Validate environment variables
     if (!process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET) {
@@ -106,4 +107,8 @@ export async function POST(request) {
 
     return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
+}
+
+export async function POST(request) {
+  return withAdminAuth(request, uploadHandler);
 }

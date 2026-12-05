@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import admin, { adminDb, writeDocumentViaRest } from "@/lib/firebaseAdmin";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 const isRetryableError = (e) => {
   const msg = e?.message || "";
@@ -29,7 +30,7 @@ async function withRetry(fn, maxAttempts = 6) {
   throw lastErr;
 }
 
-export async function POST(req) {
+async function syncTrainerDocHandler(req) {
   try {
     const { uid, name, email, empId, role, phone, trainerPassword: pwdFromBody } =
       await req.json();
@@ -85,4 +86,8 @@ export async function POST(req) {
       { status: 500 }
     );
   }
+}
+
+export async function POST(req) {
+  return withAdminAuth(req, syncTrainerDocHandler);
 }

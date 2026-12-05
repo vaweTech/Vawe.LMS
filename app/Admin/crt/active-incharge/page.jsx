@@ -1217,6 +1217,7 @@ import { useRouter } from "next/navigation";
 import { useAdminAccess } from "../../AdminAccessContext";
 import { motion } from "framer-motion";
 import { ArrowLeft, UserCheck, Search, RefreshCw, Mail, Phone, X } from "lucide-react";
+import { makeAuthenticatedRequest } from "@/lib/authUtils";
 import {
   crtInchargeAssignedClassesCollectionSegments,
   crtInchargeDocSegments,
@@ -1885,7 +1886,7 @@ export default function ActiveInchargePage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/create-incharge", {
+      const res = await makeAuthenticatedRequest("/api/create-incharge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

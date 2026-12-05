@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import admin, { adminDb, deleteDocumentViaRest } from "@/lib/firebaseAdmin";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 const isTransientNetworkError = (e) =>
   e?.code === "ECONNRESET" ||
@@ -24,7 +25,7 @@ async function withRetry(fn, maxAttempts = 3) {
   throw lastErr;
 }
 
-export async function DELETE(req) {
+async function deleteTrainerHandler(req) {
   try {
     const { searchParams } = new URL(req.url);
     const uid = searchParams.get("uid");
@@ -75,4 +76,8 @@ export async function DELETE(req) {
       { status: 500 }
     );
   }
+}
+
+export async function DELETE(req) {
+  return withAdminAuth(req, deleteTrainerHandler);
 }

@@ -47,7 +47,7 @@ export async function POST(req) {
     }
 
     if (process.env.NODE_ENV !== "production") {
-      console.log(`🔐 Generated OTP (dev only): ${result.otp}`);
+      console.log("🔐 OTP generated in development mode");
     }
     console.log(`✅ WhatsApp message sent successfully`);
 

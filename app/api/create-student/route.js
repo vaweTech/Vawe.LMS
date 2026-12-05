@@ -625,7 +625,7 @@ async function createStudentHandler(req) {
     }
 
     // Log the default password for admin reference (consider sending via email instead)
-    console.log(`Student created with default password: ${DEFAULT_STUDENT_PASSWORD}${useRestApi ? ' (via REST API fallback)' : ''}`);
+    console.log(`Student account created${useRestApi ? ' via REST API fallback' : ''}`);
 
     let responseMessage = userRecord 
       ? "Student created successfully. Default password is Vawe@2026"

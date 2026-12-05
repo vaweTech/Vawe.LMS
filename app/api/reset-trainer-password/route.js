@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import admin, { adminDb } from "@/lib/firebaseAdmin";
+import { withAdminAuth } from "@/lib/apiAuth";
 
-export async function POST(req) {
+async function resetTrainerPasswordHandler(req) {
   try {
     const { uid, newPassword } = await req.json();
     if (!uid || !newPassword) return NextResponse.json({ error: "uid and newPassword required" }, { status: 400 });
@@ -12,6 +13,10 @@ export async function POST(req) {
     console.error('reset-trainer-password error', e);
     return NextResponse.json({ error: e.message || 'Failed to reset password' }, { status: 500 });
   }
+}
+
+export async function POST(req) {
+  return withAdminAuth(req, resetTrainerPasswordHandler);
 }
 
 

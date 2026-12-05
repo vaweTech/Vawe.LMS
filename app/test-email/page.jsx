@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { makeAuthenticatedRequest } from "@/lib/authUtils";
 
 export default function TestEmailPage() {
   const [configResult, setConfigResult] = useState(null);
@@ -13,7 +14,7 @@ export default function TestEmailPage() {
     setConfigResult(null);
     setLoading((p) => ({ ...p, config: true }));
     try {
-      const res = await fetch("/api/test-email");
+      const res = await makeAuthenticatedRequest("/api/test-email");
       const data = await res.json();
       setConfigResult({ status: res.status, data });
     } catch (e) {
@@ -27,7 +28,7 @@ export default function TestEmailPage() {
     setVerifyResult(null);
     setLoading((p) => ({ ...p, verify: true }));
     try {
-      const res = await fetch("/api/test-email?verify=1");
+      const res = await makeAuthenticatedRequest("/api/test-email?verify=1");
       const data = await res.json();
       setVerifyResult({ status: res.status, data });
     } catch (e) {
@@ -43,7 +44,7 @@ export default function TestEmailPage() {
     setSendResult(null);
     setLoading((p) => ({ ...p, send: true }));
     try {
-      const res = await fetch("/api/test-email", {
+      const res = await makeAuthenticatedRequest("/api/test-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ to: testTo.trim() }),

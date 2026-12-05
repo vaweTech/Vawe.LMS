@@ -5,6 +5,7 @@ import admin, {
   readDocumentViaRest,
   writeDocumentViaRest,
 } from "@/lib/firebaseAdmin";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 function isTrainerRole(role) {
   return role === "trainer" || role === "crtTrainer";
@@ -35,7 +36,7 @@ async function writeUserLock(uid, payload) {
   await writeDocumentViaRest("users", uid, payload);
 }
 
-export async function PATCH(req) {
+async function updateTrainerStatusHandler(req) {
   try {
     const { uid, active } = await req.json();
     if (!uid || typeof active !== "boolean") {
@@ -107,4 +108,8 @@ export async function PATCH(req) {
       { status: 500 }
     );
   }
+}
+
+export async function PATCH(req) {
+  return withAdminAuth(req, updateTrainerStatusHandler);
 }

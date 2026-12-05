@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import admin, { adminDb, writeDocumentViaRest } from "@/lib/firebaseAdmin";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 const isRetryableError = (e) => {
   const msg = `${e?.message || ""} ${e?.cause?.message || ""}`;
@@ -50,7 +51,7 @@ function buildUserData(name, email, role, defaultPassword, empId, phone) {
   return userData;
 }
 
-export async function POST(req) {
+async function createTrainerHandler(req) {
   try {
     const { name, email, empId, crtTrainer, phone } = await req.json();
     if (!name || !email) return NextResponse.json({ error: "Name and email required" }, { status: 400 });
@@ -106,6 +107,10 @@ export async function POST(req) {
     console.error("create-trainer error", e);
     return NextResponse.json({ error: e.message || "Failed to create trainer" }, { status: 500 });
   }
+}
+
+export async function POST(req) {
+  return withAdminAuth(req, createTrainerHandler);
 }
 
 

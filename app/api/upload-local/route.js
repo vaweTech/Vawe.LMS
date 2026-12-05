@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
+import { withAdminAuth } from "@/lib/apiAuth";
 
-export async function POST(request) {
+async function uploadLocalHandler(request) {
   try {
     const formData = await request.formData();
     const file = formData.get('file');
@@ -57,4 +58,8 @@ export async function POST(request) {
     console.error('Upload error:', error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
+}
+
+export async function POST(request) {
+  return withAdminAuth(request, uploadLocalHandler);
 }

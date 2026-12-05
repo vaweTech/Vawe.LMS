@@ -17,6 +17,7 @@ import {
   buildMockResultWhatsAppParams,
   shouldAttachExamReportPdf,
 } from "@/lib/mockTestResultWhatsApp";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 const DEFAULT_CONCURRENCY = Number(process.env.WHATSAPP_BULK_CONCURRENCY || 20);
 
@@ -24,7 +25,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-export async function POST(req) {
+async function sendWhatsAppBulkHandler(req) {
   try {
     if (!isWhatsAppConfigured()) {
       const config = getWhatsAppConfigStatus();
@@ -193,4 +194,8 @@ export async function POST(req) {
       { status: 500 }
     );
   }
+}
+
+export async function POST(req) {
+  return withAdminAuth(req, sendWhatsAppBulkHandler);
 }

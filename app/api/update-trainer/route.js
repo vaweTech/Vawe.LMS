@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import admin, { adminDb } from "@/lib/firebaseAdmin";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 const isTransientNetworkError = (e) =>
   e?.code === "ECONNRESET" ||
@@ -24,7 +25,7 @@ async function withRetry(fn, maxAttempts = 3) {
   throw lastErr;
 }
 
-export async function PATCH(req) {
+async function updateTrainerHandler(req) {
   try {
     const { uid, name, email, phone } = await req.json();
     if (!uid) return NextResponse.json({ error: "Trainer uid required" }, { status: 400 });
@@ -57,4 +58,8 @@ export async function PATCH(req) {
       { status: 500 }
     );
   }
+}
+
+export async function PATCH(req) {
+  return withAdminAuth(req, updateTrainerHandler);
 }

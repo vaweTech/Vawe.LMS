@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import nodemailer from "nodemailer";
+import { withAdminAuth } from "@/lib/apiAuth";
 
 /**
  * GET: Check SMTP config and optionally verify connection.
  * Query: ?verify=1 to run transporter.verify()
  */
-export async function GET(req) {
+async function testEmailConfigHandler(req) {
   const host = process.env.SMTP_HOST;
   const port = Number(process.env.SMTP_PORT || 587);
   const user = process.env.SMTP_USER;
@@ -66,7 +67,7 @@ export async function GET(req) {
  * POST: Send a test email to the given address.
  * Body: { "to": "recipient@example.com" }
  */
-export async function POST(req) {
+async function testEmailSendHandler(req) {
   let to;
   try {
     const body = await req.json();
@@ -133,4 +134,12 @@ export async function POST(req) {
 
     return NextResponse.json({ error: userMessage, code: code || undefined }, { status: 500 });
   }
+}
+
+export async function GET(req) {
+  return withAdminAuth(req, testEmailConfigHandler);
+}
+
+export async function POST(req) {
+  return withAdminAuth(req, testEmailSendHandler);
 }

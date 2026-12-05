@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { collection, getDocs, doc, writeBatch, setDoc, getDoc, deleteField } from "firebase/firestore";
 import { db } from "../../../lib/firebase";
 import CheckAdminAuth from "@/lib/CheckAdminAuth";
+import { makeAuthenticatedRequest } from "@/lib/authUtils";
 
 function isTrainerLocked(t) {
   return t?.locked === true || t?.status === "hold" || t?.status === "locked";
@@ -115,7 +116,7 @@ export default function ManageTrainersPage() {
     e.preventDefault();
     if (!newTrainer.name || !newTrainer.email) return alert("Name and Email required");
     // Create via server route to also create Firebase Auth user with default password
-    const res = await fetch('/api/create-trainer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newTrainer) });
+    const res = await makeAuthenticatedRequest('/api/create-trainer', { method: 'POST', body: JSON.stringify(newTrainer) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Create trainer failed');
     setNewTrainer({ name: "", email: "" });
@@ -174,7 +175,7 @@ export default function ManageTrainersPage() {
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/update-trainer", {
+      const res = await makeAuthenticatedRequest("/api/update-trainer", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -210,7 +211,7 @@ export default function ManageTrainersPage() {
     }
     setLockingId(t.id);
     try {
-      const res = await fetch("/api/update-trainer-status", {
+      const res = await makeAuthenticatedRequest("/api/update-trainer-status", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ uid: t.id, active: locked }),
@@ -240,7 +241,7 @@ export default function ManageTrainersPage() {
     if (!confirm(`Delete trainer "${t.name || t.email}"? This cannot be undone.`)) return;
     setDeletingId(t.id);
     try {
-      const res = await fetch(`/api/delete-trainer?uid=${encodeURIComponent(t.id)}`, { method: "DELETE" });
+      const res = await makeAuthenticatedRequest(`/api/delete-trainer?uid=${encodeURIComponent(t.id)}`, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Delete failed");
       if (selectedTrainerId === t.id) {

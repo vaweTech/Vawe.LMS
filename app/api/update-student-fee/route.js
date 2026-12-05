@@ -27,7 +27,7 @@ async function updateFeeHandler(request) {
   try {
     console.log("Update student fee API called");
     const { id, addAmount, paymentMethod = "online" } = request.validatedBody;
-    console.log("Received data:", { id, addAmount, paymentMethod });
+    console.log("Student fee update requested");
     
     // Input validation is now handled by middleware
 
@@ -55,11 +55,11 @@ async function updateFeeHandler(request) {
       }
     }
 
-    console.log("Student data:", data);
+    console.log("Student record loaded for fee update");
     const currentPaid = Number(data.PayedFee ?? data.payedFee ?? 0);
     const totalFee = Number(data.totalFee ?? 0);
     const nextPaid = currentPaid + Number(addAmount);
-    console.log("Fee calculation:", { currentPaid, totalFee, addAmount, nextPaid });
+    console.log("Student fee calculation completed");
 
     // Check if payment exceeds total fee
     if (nextPaid > totalFee) {
