@@ -504,6 +504,18 @@ export default function FormResponsesPage() {
   async function handleReject(res) {
     setActioningId(res.id);
     try {
+      const payload = buildStudentPayload(form?.questions || [], res.answers);
+      if (payload.email && payload.email !== "unknown@example.com") {
+        const revokeResponse = await makeAuthenticatedRequest("/api/revoke-student-login", {
+          method: "POST",
+          body: JSON.stringify({ email: payload.email }),
+        });
+        const revokeData = await revokeResponse.json().catch(() => ({}));
+        if (!revokeResponse.ok) {
+          throw new Error(revokeData?.error || "Failed to remove login permissions");
+        }
+      }
+
       const docRef = firestoreHelpers.doc(db, "registerForms", formId, "responses", res.id);
       await firestoreHelpers.updateDoc(docRef, { status: "rejected" });
       setResponses((prev) => prev.map((r) => (r.id === res.id ? { ...r, status: "rejected" } : r)));
