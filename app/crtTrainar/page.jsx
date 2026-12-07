@@ -379,6 +379,7 @@ function AttendanceDatePicker({ value, onChange }) {
 
 export default function CRTTrainerPage() {
   const [filter, setFilter] = useState("all");
+  const [isLocalhost, setIsLocalhost] = useState(false);
   const [activeModal, setActiveModal] = useState(null); // 'attendance' | 'unlock' | 'notes'
   const [selectedClass, setSelectedClass] = useState(null);
   const [assignments, setAssignments] = useState([]);
@@ -392,8 +393,8 @@ export default function CRTTrainerPage() {
   const [authReady, setAuthReady] = useState(false);
   /** `programId__batchId` → students in batch (shared across courses in Mark Attendance) */
   const [studentsByBatch, setStudentsByBatch] = useState({});
-  const [loadingStudents, setLoadingStudents] = useState(false);
-  /** Notes modal: reference materials loaded per course when accordion expands */
+    const [loadingStudents, setLoadingStudents] = useState(false);
+    /** Notes modal: reference materials loaded per course when accordion expands */
   const [referenceNotesByCourseId, setReferenceNotesByCourseId] = useState({});
   const [loadingRefNotesCourseId, setLoadingRefNotesCourseId] = useState(null);
   /** `courseId::chapterId::YYYY-MM-DD` → { [studentRowId]: true | false } */
@@ -446,6 +447,12 @@ export default function CRTTrainerPage() {
   const [attendanceExpandedCourseIds, setAttendanceExpandedCourseIds] = useState(() => new Set());
   const [chaptersByCourseForAttendance, setChaptersByCourseForAttendance] = useState({});
   const [chaptersAttendanceLoadingCourseId, setChaptersAttendanceLoadingCourseId] = useState(null);
+
+  useEffect(() => {
+    setIsLocalhost(
+      ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname)
+    );
+  }, []);
 
   const loadAssignments = useCallback(async () => {
     if (!db || !authUid) {
@@ -1091,6 +1098,41 @@ export default function CRTTrainerPage() {
     } catch (e) {
       console.error(e);
       alert(e?.message || "Failed to update day unlock. Check Firestore rules and connection.");
+    } finally {
+      setUnlockSaving(false);
+    }
+  };
+
+  const handleLockAllDays = async () => {
+    if (!isLocalhost || !unlockMeta || !db || !unlockMeta.batchId) return;
+    if (unlockSnapshotIds.length === 0) return;
+    if (!window.confirm("Lock all unlocked days for this course and batch?")) return;
+
+    try {
+      setUnlockSaving(true);
+      for (let start = 0; start < unlockSnapshotIds.length; start += 400) {
+        const batch = writeBatch(db);
+        unlockSnapshotIds.slice(start, start + 400).forEach((chapterId) => {
+          batch.delete(
+            doc(
+              db,
+              "crt",
+              unlockMeta.crtId,
+              "batches",
+              unlockMeta.batchId,
+              "courses",
+              unlockMeta.courseId,
+              "chapterUnlocks",
+              chapterId
+            )
+          );
+        });
+        await batch.commit();
+      }
+      setUnlockSnapshotIds([]);
+    } catch (e) {
+      console.error(e);
+      alert(e?.message || "Failed to lock all days.");
     } finally {
       setUnlockSaving(false);
     }
@@ -2480,7 +2522,7 @@ export default function CRTTrainerPage() {
                     {activeModal === "unlock" && (
                       <div className="space-y-4">
                         <p className="text-sm text-slate-600">
-                          Unlock each day (chapter) for <strong>this batch only</strong>. Students in other batches for the same course stay locked until their trainer unlocks for their batch.
+                          Newly assigned courses start locked. Unlock each day (chapter) for <strong>this batch only</strong>. Students in other batches for the same course stay locked until their trainer unlocks for their batch.
                         </p>
                         {!isFirebaseConfigured && (
                           <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -2536,7 +2578,17 @@ export default function CRTTrainerPage() {
                             );
                           })}
                         </ul>
-                        <div className="flex justify-end pt-2">
+                        <div className="flex justify-between items-center gap-3 pt-2">
+                          {isLocalhost && (
+                            <button
+                              type="button"
+                              onClick={handleLockAllDays}
+                              disabled={unlockSaving || unlockSnapshotIds.length === 0}
+                              className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-700 font-semibold text-sm hover:bg-red-100 disabled:opacity-60 transition-colors"
+                            >
+                              Lock all days
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={handleSaveUnlock}

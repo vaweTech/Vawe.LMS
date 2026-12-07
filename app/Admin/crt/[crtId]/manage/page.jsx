@@ -211,6 +211,7 @@ export default function ManageCRTCourses() {
   const search = useSearchParams();
   const crtId = params?.crtId;
   const initialCourseId = search?.get("course") || "";
+  const initialBatchId = search?.get("batch") || "";
 
   const { user, loading, hasCrtManagerAccess: isAdmin, collegeSubdomain } = useAdminAccess();
 
@@ -392,12 +393,15 @@ export default function ManageCRTCourses() {
             .map((d) => ({ id: d.id, name: d.data()?.name || d.id }))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
         );
+        if (initialBatchId && snap.docs.some((d) => d.id === initialBatchId)) {
+          setForkBatchId(initialBatchId);
+        }
       })
       .catch(() => !cancelled && setCrtBatches([]));
     return () => {
       cancelled = true;
     };
-  }, [crtId]);
+  }, [crtId, initialBatchId]);
 
   const batchNameById = useMemo(
     () => Object.fromEntries(crtBatches.map((b) => [b.id, b.name])),

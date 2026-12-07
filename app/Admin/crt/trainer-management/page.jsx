@@ -76,97 +76,6 @@ function unionSubjectIdsFromTrackAssignments(trackAssignments) {
   return [...new Set([...tech, ...nonTech].map(String))];
 }
 
-/**
- * Unlock all chapters for assigned courses on this batch so trainer/students can open them.
- * Path: …/crt/{programId}/batches/{batchId}/courses/{courseId}/chapterUnlocks/{chapterId}
- * Also mirrors to legacy `crt/…` when using a college tenant path (trainer portal reads legacy).
- */
-async function unlockAssignedCoursesForBatch(
-  db,
-  collegeSubdomain,
-  programId,
-  batchId,
-  courseIds,
-  trainerId
-) {
-  const ids = [...new Set((courseIds || []).map(String).filter(Boolean))];
-  if (!db || !programId || !batchId || ids.length === 0) {
-    return { unlockedCourses: 0, unlockedChapters: 0 };
-  }
-
-  let unlockedCourses = 0;
-  let unlockedChapters = 0;
-  const nowIso = new Date().toISOString();
-
-  const commitUnlocks = async (pathPrefixSegments, courseId, chapterIds) => {
-    let writer = firestoreHelpers.writeBatch(db);
-    let ops = 0;
-    for (const chapterId of chapterIds) {
-      const ref = firestoreHelpers.doc(
-        db,
-        ...pathPrefixSegments,
-        programId,
-        "batches",
-        batchId,
-        "courses",
-        courseId,
-        "chapterUnlocks",
-        chapterId
-      );
-      writer.set(
-        ref,
-        {
-          unlocked: true,
-          unlockedAt: nowIso,
-          unlockedByAdminAssign: true,
-          trainerId: trainerId || null,
-          updatedAt: nowIso,
-        },
-        { merge: true }
-      );
-      ops += 1;
-      if (ops >= 400) {
-        await writer.commit();
-        writer = firestoreHelpers.writeBatch(db);
-        ops = 0;
-      }
-    }
-    if (ops > 0) await writer.commit();
-  };
-
-  for (const courseId of ids) {
-    const chaptersSnap = await firestoreHelpers.getDocs(
-      firestoreHelpers.collection(
-        db,
-        ...tenantSegments(collegeSubdomain, "crt"),
-        programId,
-        "courses",
-        courseId,
-        "chapters"
-      )
-    );
-    let chapterIds = chaptersSnap.docs.map((d) => d.id);
-
-    if (chapterIds.length === 0 && collegeSubdomain) {
-      const legacyChapters = await firestoreHelpers.getDocs(
-        firestoreHelpers.collection(db, "crt", programId, "courses", courseId, "chapters")
-      );
-      chapterIds = legacyChapters.docs.map((d) => d.id);
-    }
-
-    if (chapterIds.length === 0) continue;
-
-    await commitUnlocks(tenantSegments(collegeSubdomain, "crt"), courseId, chapterIds);
-    if (collegeSubdomain) {
-      await commitUnlocks(["crt"], courseId, chapterIds);
-    }
-    unlockedCourses += 1;
-    unlockedChapters += chapterIds.length;
-  }
-
-  return { unlockedCourses, unlockedChapters };
-}
-
 export default function CRTTrainerManagementPage() {
   const router = useRouter();
   const { user, loading, hasCrtManagerAccess: isAdmin, collegeSubdomain } = useAdminAccess();
@@ -845,19 +754,6 @@ export default function CRTTrainerManagementPage() {
         updatedAt: new Date().toISOString(),
       });
 
-      try {
-        await unlockAssignedCoursesForBatch(
-          db,
-          collegeSubdomain,
-          selectedProgramId,
-          selectedBatchId,
-          subjectIdsToAssign,
-          trainer.id
-        );
-      } catch (unlockErr) {
-        console.error("Assigned subjects but failed to unlock courses", unlockErr);
-      }
-
       await fetchTrainerAssignedClasses();
       await fetchCrtBatches(selectedProgramId);
       alert("Assigned successfully");
@@ -1218,6 +1114,9 @@ export default function CRTTrainerManagementPage() {
                     {selectedTrackType === "technical"
                       ? "Trainer will be assigned only to the selected technical subjects."
                       : "Trainer will be assigned to all non-technical subjects in this CRT."}
+                  </p>
+                  <p className="mt-1 text-xs font-medium text-amber-700">
+                    Assigned courses start locked. The trainer must unlock days for students from the trainer panel.
                   </p>
                 </div>
 

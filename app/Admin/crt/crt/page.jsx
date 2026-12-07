@@ -1823,7 +1823,7 @@ export default function CRTManager() {
                           : "bg-white"
                       }`}
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div className="font-medium">
                           {batch.name || "Unnamed batch"}
                         </div>
@@ -1840,7 +1840,14 @@ export default function CRTManager() {
                             )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Link
+                          href={`/Admin/crt/${encodeURIComponent(selectedCrtId)}/manage?batch=${encodeURIComponent(batch.id)}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="px-2 py-1 rounded-md bg-violet-600 text-white text-xs hover:bg-violet-700"
+                        >
+                          Curriculum
+                        </Link>
                         <button
                           type="button"
                           onClick={(e) => {
