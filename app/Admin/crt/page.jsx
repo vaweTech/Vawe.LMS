@@ -131,7 +131,7 @@ export default function CRTDashboardPage() {
               CRT Admin
             </h1>
             <p className="text-slate-600 mt-1">
-              Manage CRT programs, test submissions, and analytics.
+            Manage CRT programs, Test submissions, and Analytics.
             </p>
           </div>
           <Link

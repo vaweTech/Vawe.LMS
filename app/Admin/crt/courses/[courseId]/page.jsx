@@ -75,11 +75,7 @@ export default function CourseSyllabusDays() {
   const [savingCourseInfo, setSavingCourseInfo] = useState(false);
 
   const sortedChapters = useMemo(
-    () =>
-      sortChaptersByOrder(chapters).map((ch, index) => ({
-        ...ch,
-        order: index + 1,
-      })),
+    () => sortChaptersByOrder(chapters),
     [chapters]
   );
 
@@ -388,8 +384,46 @@ export default function CourseSyllabusDays() {
   async function addChapter(e) {
     e.preventDefault();
     if (!courseId) return;
+    const orderedChapters = sortChaptersByOrder(chapters);
+    const requestedDay = Math.max(
+      1,
+      Math.min(
+        Number(newChapter.order) || orderedChapters.length + 1,
+        orderedChapters.length + 1
+      )
+    );
     try {
       setChapterSavingId("new");
+
+      // Insert at the requested day and move the existing days forward.
+      const chaptersToShift = orderedChapters.filter(
+        (chapter) => Number(chapter.order) >= requestedDay
+      );
+      await Promise.all(
+        chaptersToShift.map((chapter) =>
+          firestoreHelpers.updateDoc(
+            firestoreHelpers.doc(db, "crtCourses", courseId, "chapters", chapter.id),
+            { order: Number(chapter.order) + 1 }
+          )
+        )
+      );
+
+      const testSnap = await mcqGetDocs(
+        mcqCollection(mcqDb, "copiedcourses", courseId, "assignments")
+      );
+      const tests = testSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const testDayRemap = new Map();
+      for (let day = requestedDay; day <= orderedChapters.length; day += 1) {
+        testDayRemap.set(day, day + 1);
+      }
+      await remapProgressTestsByOrderMap(tests, testDayRemap, {
+        updateTestDay: (testId, day, title) =>
+          mcqUpdateDoc(
+            mcqDoc(mcqDb, "copiedcourses", courseId, "assignments", testId),
+            title ? { day, title } : { day }
+          ),
+      });
+
       await firestoreHelpers.addDoc(
         firestoreHelpers.collection(db, "crtCourses", courseId, "chapters"),
         {
@@ -401,7 +435,7 @@ export default function CourseSyllabusDays() {
           liveClassLink: newChapter.liveClassLink || "",
           recordedClassLink: newChapter.recordedClassLink || "",
           classDocs: newChapter.classDocs || "",
-          order: Number(newChapter.order) || 1,
+          order: requestedDay,
           createdAt: new Date().toISOString(),
         }
       );
@@ -414,7 +448,7 @@ export default function CourseSyllabusDays() {
         liveClassLink: "",
         recordedClassLink: "",
         classDocs: "",
-        order: 1,
+        order: orderedChapters.length + 2,
       });
       await fetchChapters();
     } finally {
@@ -675,7 +709,7 @@ export default function CourseSyllabusDays() {
             ) : (
               <div className="space-y-2">
                 {sortedChapters.map((ch, chapterIndex) => {
-                    const dayNumber = chapterIndex + 1;
+                    const dayNumber = Number(ch.order) || chapterIndex + 1;
                     const dayTests = progressTests.filter(
                       (t) => (t.day || 1) === dayNumber
                     );
@@ -1679,6 +1713,7 @@ export default function CourseSyllabusDays() {
                       order: Number(e.target.value),
                     }))
                   }
+                  aria-label="New chapter day number"
                   placeholder="Day / Order"
                 />
               </div>

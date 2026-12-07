@@ -49,6 +49,10 @@ export default function InternshipManager() {
   const [assigningStudentId, setAssigningStudentId] = useState("");
   const [removingStudentId, setRemovingStudentId] = useState("");
   const [selectedStudentToAssign, setSelectedStudentToAssign] = useState("");
+  const [internshipBatches, setInternshipBatches] = useState([]);
+  const [selectedBatchId, setSelectedBatchId] = useState("");
+  const [newBatchName, setNewBatchName] = useState("");
+  const [creatingBatch, setCreatingBatch] = useState(false);
 
   const selectedInternship = useMemo(
     () => internships.find((i) => i.id === selectedInternshipId) || null,
@@ -198,6 +202,29 @@ export default function InternshipManager() {
     }
   }, []);
 
+  const fetchInternshipBatches = useCallback(async (internshipId) => {
+    if (!internshipId) {
+      setInternshipBatches([]);
+      setSelectedBatchId("");
+      return;
+    }
+    const snap = await firestoreHelpers.getDocs(
+      firestoreHelpers.collection(
+        db,
+        ...tenantSegments(null, "internships"),
+        internshipId,
+        "batches"
+      )
+    );
+    const list = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, undefined, { numeric: true }));
+    setInternshipBatches(list);
+    setSelectedBatchId((current) =>
+      list.some((batch) => batch.id === current) ? current : list[0]?.id || ""
+    );
+  }, []);
+
 useEffect(() => {
   if (!user) return;
   fetchInternshipStudents();
@@ -234,11 +261,42 @@ useEffect(() => {
   }
   fetchInternshipCourses(selectedInternshipId);
   fetchAssignedInternshipStudents(selectedInternshipId);
+  fetchInternshipBatches(selectedInternshipId);
 }, [
   selectedInternshipId,
   fetchInternshipCourses,
   fetchAssignedInternshipStudents,
+  fetchInternshipBatches,
 ]);
+
+  async function createInternshipBatch(e) {
+    e.preventDefault();
+    if (!selectedInternshipId || !newBatchName.trim()) return;
+    try {
+      setCreatingBatch(true);
+      const batchId =
+        newBatchName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") ||
+        `batch-${Date.now()}`;
+      await firestoreHelpers.setDoc(
+        firestoreHelpers.doc(
+          db,
+          ...tenantSegments(null, "internships"),
+          selectedInternshipId,
+          "batches",
+          batchId
+        ),
+        { name: newBatchName.trim(), createdAt: new Date().toISOString() }
+      );
+      setNewBatchName("");
+      await fetchInternshipBatches(selectedInternshipId);
+      setSelectedBatchId(batchId);
+    } catch (e) {
+      console.error(e);
+      alert("Failed to create internship batch.");
+    } finally {
+      setCreatingBatch(false);
+    }
+  }
 
   async function createInternship(e) {
     e.preventDefault();
@@ -531,7 +589,7 @@ useEffect(() => {
       await firestoreHelpers.addDoc(
         firestoreHelpers.collection(
           db,
-          "internships",
+          ...tenantSegments(null, "internships"),
           selectedInternshipId,
           "students"
         ),
@@ -541,6 +599,9 @@ useEffect(() => {
           regdNo: student.regdNo || "",
           email: student.email || "",
           phone: student.phone1 || student.phone || "",
+          batchId: selectedBatchId || null,
+          batchName:
+            internshipBatches.find((batch) => batch.id === selectedBatchId)?.name || "",
           assignedAt: new Date().toISOString(),
         }
       );
@@ -925,6 +986,43 @@ useEffect(() => {
             )}
           </div>
         </div>
+      </div>
+
+      <div className="mb-4 rounded-lg border border-violet-200 bg-violet-50 p-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[220px] flex-1 space-y-1">
+            <label className="text-sm text-slate-700">Internship batch</label>
+            <select
+              value={selectedBatchId}
+              onChange={(e) => setSelectedBatchId(e.target.value)}
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+            >
+              <option value="">No batch selected</option>
+              {internshipBatches.map((batch) => (
+                <option key={batch.id} value={batch.id}>{batch.name || batch.id}</option>
+              ))}
+            </select>
+          </div>
+          <form onSubmit={createInternshipBatch} className="flex min-w-[280px] flex-1 gap-2">
+            <input
+              value={newBatchName}
+              onChange={(e) => setNewBatchName(e.target.value)}
+              placeholder="New batch name"
+              className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2"
+              disabled={!selectedInternshipId || creatingBatch}
+            />
+            <button
+              type="submit"
+              disabled={!selectedInternshipId || !newBatchName.trim() || creatingBatch}
+              className="rounded-md bg-violet-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+              {creatingBatch ? "Creating..." : "Create batch"}
+            </button>
+          </form>
+        </div>
+        <p className="mt-2 text-xs text-violet-800">
+          Select a batch before assigning a student. Batch-specific curriculum copies are managed from the internship course editor.
+        </p>
       </div>
 
       <div className="grid gap-3 md:grid-cols-[1fr_auto] items-end">

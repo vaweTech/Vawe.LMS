@@ -69,6 +69,7 @@ export default function InternshipsPage() {
   const [studentChapterAccess, setStudentChapterAccess] = useState({});
   const [studentDocId, setStudentDocId] = useState(null);
   const [assignedProgramIds, setAssignedProgramIds] = useState([]);
+  const [batchIdsByProgram, setBatchIdsByProgram] = useState({});
 
   // Fetch internship programs from Firebase (collection: internships, each doc = one program)
   useEffect(() => {
@@ -143,6 +144,7 @@ export default function InternshipsPage() {
   useEffect(() => {
     if (!studentDocId) {
       setAssignedProgramIds([]);
+      setBatchIdsByProgram({});
       return;
     }
     const programList = programs.length > 0 ? programs : FALLBACK_PROGRAMS;
@@ -158,14 +160,23 @@ export default function InternshipsPage() {
               where("studentId", "==", studentDocId)
             )
           );
-          return snap.empty ? null : programId;
+          return snap.empty
+            ? null
+            : {
+                programId,
+                batchIds: snap.docs.map((d) => d.data()?.batchId).filter(Boolean),
+              };
         } catch {
           return null;
         }
       })
     ).then((results) => {
       if (cancelled) return;
-      setAssignedProgramIds(results.filter(Boolean));
+      const assigned = results.filter(Boolean);
+      setAssignedProgramIds(assigned.map((item) => item.programId));
+      setBatchIdsByProgram(
+        Object.fromEntries(assigned.map((item) => [item.programId, item.batchIds]))
+      );
     });
     return () => { cancelled = true; };
   }, [studentDocId, programs]);
@@ -185,7 +196,17 @@ export default function InternshipsPage() {
         const snap = await getDocs(coursesRef);
         const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
-        if (list.length === 0) {
+        const batchIds = batchIdsByProgram[selectedProgram.id] || [];
+        const visibleList = list.filter((course) => {
+          const only = Array.isArray(course.batchIds) ? course.batchIds.map(String) : [];
+          if (only.length > 0) return batchIds.some((batchId) => only.includes(String(batchId)));
+          const hidden = Array.isArray(course.hiddenForBatchIds)
+            ? course.hiddenForBatchIds.map(String)
+            : [];
+          return !batchIds.some((batchId) => hidden.includes(String(batchId)));
+        });
+
+        if (visibleList.length === 0) {
           const dummy = DUMMY_COURSES_BY_PROGRAM[selectedProgram.id] || [];
           if (!cancelled) {
             setCourses(dummy);
@@ -195,7 +216,7 @@ export default function InternshipsPage() {
         }
 
         const withProgress = await Promise.all(
-          list.map(async (course) => {
+          visibleList.map(async (course) => {
             if (cancelled) return { ...course, totalChapters: 0, openedChapters: 0 };
             try {
               const chaptersRef = collection(
@@ -239,7 +260,7 @@ export default function InternshipsPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally depend on selectedProgram?.id only
-  }, [modalOpen, selectedProgram?.id, studentChapterAccess]);
+  }, [modalOpen, selectedProgram?.id, studentChapterAccess, batchIdsByProgram]);
 
   const openModal = (program) => {
     setSelectedProgram(program);

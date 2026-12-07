@@ -14,6 +14,10 @@ import {
 } from "firebase/firestore";
 import { signOut } from "firebase/auth";
 import { useAdminAccess } from "../../../AdminAccessContext";
+import {
+  forkInternshipCourseForBatch,
+  removeInternshipBatchCopy,
+} from "@/lib/internshipCourseFork";
 
 export default function ManageInternshipCourses() {
   const router = useRouter();
@@ -21,6 +25,7 @@ export default function ManageInternshipCourses() {
   const search = useSearchParams();
   const internshipId = params?.internshipId;
   const initialCourseId = search?.get("course") || "";
+  const initialBatchId = search?.get("batch") || "";
 
   const access = useAdminAccess();
   const user = access.user;
@@ -56,6 +61,9 @@ export default function ManageInternshipCourses() {
   const [questionEditTestId, setQuestionEditTestId] = useState(null);
   const [questionDrafts, setQuestionDrafts] = useState([]);
   const [deletingCourseId, setDeletingCourseId] = useState("");
+  const [batches, setBatches] = useState([]);
+  const [forkBatchId, setForkBatchId] = useState(initialBatchId);
+  const [forkBusy, setForkBusy] = useState(false);
 
   const fetchCourses = useCallback(async function fetchCourses() {
     const snap = await firestoreHelpers.getDocs(
@@ -73,6 +81,27 @@ export default function ManageInternshipCourses() {
       }
     }
   }, [internshipId, activeCourseId, initialCourseId]);
+
+  useEffect(() => {
+    if (!internshipId) return;
+    let cancelled = false;
+    firestoreHelpers
+      .getDocs(firestoreHelpers.collection(db, "internships", internshipId, "batches"))
+      .then((snap) => {
+        if (cancelled) return;
+        const list = snap.docs
+          .map((d) => ({ id: d.id, name: d.data()?.name || d.id }))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        setBatches(list);
+        if (initialBatchId && list.some((b) => b.id === initialBatchId)) {
+          setForkBatchId(initialBatchId);
+        }
+      })
+      .catch(() => !cancelled && setBatches([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [internshipId, initialBatchId]);
 
   const fetchCourseAndChapters = useCallback(
     async function fetchCourseAndChapters(courseId) {
@@ -505,6 +534,53 @@ export default function ManageInternshipCourses() {
     }
   }
 
+  const activeCourseMeta = courses.find((item) => item.id === activeCourseId) || null;
+  const batchNameById = Object.fromEntries(batches.map((batch) => [batch.id, batch.name]));
+
+  async function createBatchCopy() {
+    if (!activeCourseMeta || !forkBatchId) return;
+    const selectedBatchIdForCopy = forkBatchId;
+    const batchName = batchNameById[selectedBatchIdForCopy] || selectedBatchIdForCopy;
+    if (!confirm(`Create a separate curriculum copy for ${batchName}? Changes will not affect other batches.`)) return;
+    try {
+      setForkBusy(true);
+      const newCourseId = await forkInternshipCourseForBatch(db, {
+        internshipId,
+        courseId: activeCourseMeta.id,
+        batchId: selectedBatchIdForCopy,
+        batchName,
+        userId: user?.uid,
+      });
+      setForkBatchId("");
+      await fetchCourses();
+      setActiveCourseId(newCourseId);
+      router.push(`/Admin/internships/${internshipId}/manage?course=${newCourseId}&batch=${encodeURIComponent(selectedBatchIdForCopy)}`);
+    } catch (e) {
+      console.error(e);
+      alert(e?.message || "Failed to create batch course copy.");
+    } finally {
+      setForkBusy(false);
+    }
+  }
+
+  async function removeBatchCopy() {
+    if (!activeCourseMeta?.forkedFromCourseId) return;
+    if (!confirm("Delete this batch copy and restore the shared course?")) return;
+    try {
+      setForkBusy(true);
+      const originalId = activeCourseMeta.forkedFromCourseId;
+      await removeInternshipBatchCopy(db, { internshipId, copyCourseId: activeCourseMeta.id });
+      await fetchCourses();
+      setActiveCourseId(originalId);
+      router.push(`/Admin/internships/${internshipId}/manage?course=${originalId}`);
+    } catch (e) {
+      console.error(e);
+      alert(e?.message || "Failed to remove batch course copy.");
+    } finally {
+      setForkBusy(false);
+    }
+  }
+
   function logout() {
     signOut(auth);
   }
@@ -587,6 +663,54 @@ export default function ManageInternshipCourses() {
             </div>
           ) : (
             <>
+              {activeCourseMeta?.forkedFromCourseId ? (
+                <div className="mb-5 rounded-lg border border-violet-200 bg-violet-50 p-3 sm:p-4">
+                  <p className="text-sm font-semibold text-violet-900">
+                    Batch curriculum copy: {activeCourseMeta.forkedForBatchName || "one batch"}
+                  </p>
+                  <p className="mt-1 text-xs text-violet-800">
+                    Changes to this course affect only that batch.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={removeBatchCopy}
+                    disabled={forkBusy}
+                    className="mt-3 rounded-md border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 disabled:opacity-50"
+                  >
+                    {forkBusy ? "Working..." : "Delete batch copy"}
+                  </button>
+                </div>
+              ) : batches.length > 0 ? (
+                <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:p-4">
+                  <p className="text-sm font-semibold text-slate-800">Batch-specific curriculum</p>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Create a copy before editing if this curriculum should differ for one batch.
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <select
+                      value={forkBatchId}
+                      onChange={(e) => setForkBatchId(e.target.value)}
+                      className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                    >
+                      <option value="">Choose batch...</option>
+                      {batches
+                        .filter((batch) => !(activeCourseMeta?.hiddenForBatchIds || []).includes(batch.id))
+                        .map((batch) => (
+                          <option key={batch.id} value={batch.id}>{batch.name}</option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={createBatchCopy}
+                      disabled={!forkBatchId || forkBusy}
+                      className="rounded-md bg-violet-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      {forkBusy ? "Copying..." : "Create batch copy"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <form onSubmit={saveCourse} className="rounded-md">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>

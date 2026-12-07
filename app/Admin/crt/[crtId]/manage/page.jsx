@@ -670,6 +670,7 @@ export default function ManageCRTCourses() {
   async function addChapter(e) {
     e.preventDefault();
     if (!crtId || !activeCourseId) return;
+    const nextDay = sortChaptersByOrder(chapters).length + 1;
     try {
       setChapterSavingId("new");
       await firestoreHelpers.addDoc(
@@ -690,7 +691,7 @@ export default function ManageCRTCourses() {
           liveClassLink: newChapter.liveClassLink || "",
           recordedClassLink: newChapter.recordedClassLink || "",
           classDocs: newChapter.classDocs || "",
-          order: Number(newChapter.order) || 1,
+          order: nextDay,
           createdAt: new Date().toISOString(),
         }
       );
@@ -2015,7 +2016,7 @@ export default function ManageCRTCourses() {
                         <div className="p-3 space-y-3 border-t-0">
                         <div className="grid grid-cols-1 md:grid-cols-9 gap-3">
                         <input
-                          className="border w-[780px] rounded-md px-3 py-2"
+                          className="border w-full rounded-md px-3 py-2 md:col-span-9"
                           value={ch.title || ""}
                           onChange={(e) =>
                             setChapters((cs) =>
@@ -2028,7 +2029,6 @@ export default function ManageCRTCourses() {
                           }
                           placeholder="Title"
                         />
-                        <br/>
                         <textarea
                           rows={3}
                           className="border rounded-md px-3 py-2 w-full min-h-[80px] resize-y md:col-span-8"
@@ -2043,7 +2043,7 @@ export default function ManageCRTCourses() {
                             )
                           }
                           placeholder={"e.g. This chapter covers:\nTopic one\nTopic two\n..."}
-                        /><br/>
+                        />
                         <input
                           className="border rounded-md px-3 py-2"
                           value={ch.video || ""}
@@ -2914,14 +2914,13 @@ export default function ManageCRTCourses() {
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-9 gap-3">
                     <input
-                      className="border w-[780px] rounded-md px-3 py-2"
+                      className="border w-full rounded-md px-3 py-2 md:col-span-9"
                       value={newChapter.title}
                       onChange={(e) =>
                         setNewChapter((s) => ({ ...s, title: e.target.value }))
                       }
                       placeholder="Title"
                     />
-                    <br/>
                     <textarea
                       rows={3}
                       className="border rounded-md px-3 py-2 w-full min-h-[80px] resize-y md:col-span-8"
@@ -2930,7 +2929,7 @@ export default function ManageCRTCourses() {
                         setNewChapter((s) => ({ ...s, topics: e.target.value }))  
                       }
                       placeholder={"e.g. This chapter covers:\nTopic one\nTopic two\n..."}
-                    /><br/>
+                    />
                     <input
                       className="border rounded-md px-3 py-2"
                       value={newChapter.video}
@@ -2982,14 +2981,10 @@ export default function ManageCRTCourses() {
                     <input
                       type="number"
                       className="border rounded-md px-3 py-2"
-                      value={newChapter.order}
-                      onChange={(e) =>
-                        setNewChapter((s) => ({
-                          ...s,
-                          order: Number(e.target.value),
-                        }))
-                      }
-                      placeholder="Order"
+                      value={sortChaptersByOrder(chapters).length + 1}
+                      readOnly
+                      aria-label="New chapter day number"
+                      placeholder="Day"
                     />
                   </div>
                   <div>
