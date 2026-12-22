@@ -7,6 +7,7 @@ import { motion } from "framer-motion";
 import { signOut, onAuthStateChanged } from "firebase/auth";
 import { auth, db, firestoreHelpers } from "../../../../../lib/firebase";
 import { makeAuthenticatedRequest } from "../../../../../lib/authUtils";
+import { resolveStudentRoleFieldsForSave } from "../../../../../lib/studentRole";
 
 function formatDate(iso) {
   if (!iso) return "—";
@@ -88,6 +89,13 @@ function answerDisplay(question, value) {
 function optionLabel(question, index) {
   const opts = question?.options || [];
   return opts[index] != null ? String(opts[index]) : `Option ${index + 1}`;
+}
+
+function roleLabel(role) {
+  if (role === "crtStudent") return "CRT Student";
+  if (role === "internship") return "Internship";
+  if (role === "student") return "Student";
+  return "Not assigned";
 }
 
 /** Aggregate feedback stats for multiple / checkbox / dropdown questions */
@@ -223,6 +231,12 @@ function buildStudentPayload(questions, answers) {
 
 const DEFAULT_STUDENT_PASSWORD = "Vawe@2026";
 
+const STUDENT_ROLE_OPTIONS = [
+  { value: "student", label: "Student" },
+  { value: "crtStudent", label: "CRT Student" },
+  { value: "internship", label: "Internship" },
+];
+
 const STATUS_FILTERS = [
   { value: "all", label: "All" },
   { value: "pending", label: "Pending" },
@@ -246,6 +260,11 @@ export default function FormResponsesPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [actioningId, setActioningId] = useState(null);
+  const [editingResponse, setEditingResponse] = useState(null);
+  const [editAnswers, setEditAnswers] = useState({});
+  const [editRole, setEditRole] = useState("student");
+  const [approvalResponse, setApprovalResponse] = useState(null);
+  const [approvalRole, setApprovalRole] = useState("student");
   const [authExistsByResponseId, setAuthExistsByResponseId] = useState({});
   const [authCheckInFlight, setAuthCheckInFlight] = useState({});
 
@@ -469,9 +488,86 @@ export default function FormResponsesPage() {
     signOut(auth);
   }
 
-  async function handleApprove(res) {
+  function roleFromResponse(res) {
+    const raw = String(res?.selectedRole || res?.role || "").toLowerCase();
+    if (raw.includes("crt")) return "crtStudent";
+    if (raw.includes("intern")) return "internship";
+    return "student";
+  }
+
+  function applySelectedRole(payload, selectedRole) {
+    return {
+      ...payload,
+      role: selectedRole,
+      isCrt: selectedRole === "crtStudent",
+      isInternship: selectedRole === "internship",
+    };
+  }
+
+  function studentRoleFields(selectedRole, collegeSubdomain) {
+    return resolveStudentRoleFieldsForSave({
+      isCrt: selectedRole === "crtStudent",
+      isInternship: selectedRole === "internship",
+      isSkillwins: false,
+      collegeSubdomain,
+    });
+  }
+
+  function openEditResponse(res) {
+    setEditingResponse(res);
+    setEditAnswers({ ...(res.answers || {}) });
+    setEditRole(roleFromResponse(res));
+  }
+
+  async function handleSaveResponseEdit() {
+    if (!editingResponse) return;
+    setActioningId(editingResponse.id);
+    try {
+      const docRef = firestoreHelpers.doc(db, "registerForms", formId, "responses", editingResponse.id);
+      await firestoreHelpers.updateDoc(docRef, {
+        answers: editAnswers,
+        selectedRole: editRole,
+      });
+
+      if (editingResponse.status === "approved") {
+        const editedPayload = buildStudentPayload(form?.questions || [], editAnswers);
+        const studentsQuery = firestoreHelpers.query(
+          firestoreHelpers.collection(db, "students"),
+          firestoreHelpers.where("email", "==", editedPayload.email)
+        );
+        const studentSnap = await firestoreHelpers.getDocs(studentsQuery);
+        const roleFields = studentRoleFields(
+          editRole,
+          studentSnap.docs[0]?.data()?.collegeSubdomain
+        );
+        await Promise.all(
+          studentSnap.docs.map((studentDoc) =>
+            firestoreHelpers.updateDoc(
+              firestoreHelpers.doc(db, "students", studentDoc.id),
+              roleFields
+            )
+          )
+        );
+      }
+      setResponses((prev) =>
+        prev.map((r) =>
+          r.id === editingResponse.id
+            ? { ...r, answers: editAnswers, selectedRole: editRole }
+            : r
+        )
+      );
+      setEditingResponse(null);
+    } catch (err) {
+      console.error(err);
+      alert(err?.message || "Failed to save response");
+    } finally {
+      setActioningId(null);
+    }
+  }
+
+  async function handleApprove(res, selectedRole = roleFromResponse(res)) {
     const questions = form?.questions || [];
-    const payload = buildStudentPayload(questions, res.answers);
+    const payload = applySelectedRole(buildStudentPayload(questions, res.answers), selectedRole);
     if (!payload.email || payload.email === "unknown@example.com") {
       alert("This submission has no email. Add an Email question to the form or ensure the user filled it.");
       return;
@@ -488,8 +584,11 @@ export default function FormResponsesPage() {
         return;
       }
       const docRef = firestoreHelpers.doc(db, "registerForms", formId, "responses", res.id);
-      await firestoreHelpers.updateDoc(docRef, { status: "approved" });
-      setResponses((prev) => prev.map((r) => (r.id === res.id ? { ...r, status: "approved" } : r)));
+      const responseDoc = { status: "approved", selectedRole };
+      await firestoreHelpers.updateDoc(docRef, responseDoc);
+      setResponses((prev) =>
+        prev.map((r) => (r.id === res.id ? { ...r, ...responseDoc } : r))
+      );
 
       const defaultPassword = DEFAULT_STUDENT_PASSWORD;
       let whatsappNote = "";
@@ -850,6 +949,125 @@ export default function FormResponsesPage() {
 
   return (
     <div className="min-h-screen bg-gray-100">
+      {editingResponse && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-gray-900">Edit response</h2>
+              <button
+                type="button"
+                onClick={() => setEditingResponse(null)}
+                className="text-gray-500 hover:text-gray-800"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="mb-5">
+              <label className="mb-1 block text-sm font-medium text-gray-700">Student role</label>
+              <select
+                value={editRole}
+                onChange={(e) => setEditRole(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2"
+              >
+                {STUDENT_ROLE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-4">
+              {(form?.questions || []).map((question) => {
+                const value = editAnswers[question.id] ?? "";
+                const setValue = (nextValue) =>
+                  setEditAnswers((prev) => ({ ...prev, [question.id]: nextValue }));
+                return (
+                  <label key={question.id} className="block">
+                    <span className="mb-1 block text-sm font-medium text-gray-700">
+                      {question.title || "Question"}
+                    </span>
+                    {Array.isArray(question.options) && question.options.length > 0 &&
+                    ["multiple", "dropdown"].includes(question.type) ? (
+                      <select
+                        value={value === "" ? "" : String(value)}
+                        onChange={(e) => setValue(e.target.value === "" ? "" : Number(e.target.value))}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                      >
+                        <option value="">Select an option</option>
+                        {question.options.map((option, index) => (
+                          <option key={`${question.id}-${index}`} value={index}>{option}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <textarea
+                        value={Array.isArray(value) ? value.join(", ") : String(value)}
+                        onChange={(e) => setValue(e.target.value)}
+                        rows={question.type === "paragraph" ? 4 : 2}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                      />
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingResponse(null)}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveResponseEdit}
+                disabled={actioningId === editingResponse.id}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                Save changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {approvalResponse && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-semibold text-gray-900">Choose student role</h2>
+            <p className="mt-1 text-sm text-gray-600">Select the role to use when approving this response.</p>
+            <select
+              value={approvalRole}
+              onChange={(e) => setApprovalRole(e.target.value)}
+              className="mt-4 w-full rounded-lg border border-gray-300 px-3 py-2"
+            >
+              {STUDENT_ROLE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setApprovalResponse(null)}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const responseToApprove = approvalResponse;
+                  setApprovalResponse(null);
+                  handleApprove(responseToApprove, approvalRole);
+                }}
+                disabled={actioningId === approvalResponse.id}
+                className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                Approve
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-gray-200 bg-white px-4 py-3 shadow-sm">
         <div className="flex items-center gap-3">
           <button
@@ -962,6 +1180,7 @@ export default function FormResponsesPage() {
                 <tr>
                   <th className="px-4 py-3 font-medium text-gray-700">Submitted</th>
                   <th className="px-4 py-3 font-medium text-gray-700">Status</th>
+                  <th className="px-4 py-3 font-medium text-gray-700">Assigned role</th>
                   {questions.map((q) => (
                     <th key={q.id} className="max-w-[180px] truncate px-4 py-3 font-medium text-gray-700">
                       {q.title || "Question"}
@@ -995,6 +1214,17 @@ export default function FormResponsesPage() {
                           {status === "approved" ? "Approved" : status === "rejected" ? "Rejected" : "Pending"}
                         </span>
                       </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${
+                            res.selectedRole
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-gray-100 text-gray-600"
+                          }`}
+                        >
+                          {roleLabel(res.selectedRole)}
+                        </span>
+                      </td>
                       {questions.map((q) => (
                         <td key={q.id} className="max-w-[180px] px-4 py-3 text-gray-900">
                           <span className="line-clamp-2 block" title={answerDisplay(q, res.answers?.[q.id])}>
@@ -1004,10 +1234,21 @@ export default function FormResponsesPage() {
                       ))}
                       <td className="whitespace-nowrap px-4 py-3">
                         <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditResponse(res)}
+                            disabled={isActioning}
+                            className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            {res.selectedRole ? "Edit" : "Assign role"}
+                          </button>
                           {canShowApprove && (
                             <button
                               type="button"
-                              onClick={() => handleApprove(res)}
+                              onClick={() => {
+                                setApprovalResponse(res);
+                                setApprovalRole(roleFromResponse(res));
+                              }}
                               disabled={isActioning}
                               className="rounded bg-green-600 px-2 py-1 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
                             >

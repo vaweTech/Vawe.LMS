@@ -53,6 +53,9 @@ function matchesStudentSearch(student, rawQuery) {
   const qDigits = q.replace(/\D/g, "");
   const name = String(student?.name || student?.studentName || "").toLowerCase();
   const email = String(student?.email || "").toLowerCase();
+  const college = String(
+    student?.college || student?.collegeName || student?.college_name || ""
+  ).toLowerCase();
   const phone = String(student?.phone1 || student?.phone || student?.phone2 || "").replace(
     /\D/g,
     ""
@@ -60,6 +63,7 @@ function matchesStudentSearch(student, rawQuery) {
   return (
     name.includes(q) ||
     email.includes(q) ||
+    college.includes(q) ||
     (qDigits.length > 0 && phone.includes(qDigits))
   );
 }
@@ -553,7 +557,7 @@ export default function UserManagerPage() {
     if (roleFilter === "internship") {
       return students.filter((s) => isInternshipStudentDoc(s));
     }
-    return lmsStudents;
+    return students;
   }, [students, lmsStudents, roleFilter]);
 
   const filteredStudents = useMemo(() => {
@@ -590,7 +594,7 @@ export default function UserManagerPage() {
 
   const roleCounts = useMemo(
     () => ({
-      all: lmsStudents.length,
+      all: students.length,
       student: lmsStudents.filter((s) => isRegularStudentDoc(s)).length,
       internship: students.filter((s) => isInternshipStudentDoc(s)).length,
       crt: students.filter((s) => studentHasCrtRole(s)).length,
@@ -986,7 +990,7 @@ export default function UserManagerPage() {
             <div className="flex gap-2">
               <input
                 type="search"
-                placeholder="Search by name, email, or mobile number"
+                placeholder="Search by name, email, mobile number, or college"
                 value={searchEmail}
                 onChange={(e) => setSearchEmail(e.target.value)}
                 className="border p-2 rounded flex-1"
@@ -1220,7 +1224,7 @@ export default function UserManagerPage() {
             <div className="flex flex-wrap items-center gap-3">
               <input
                 type="search"
-                placeholder="Search by name, email, or mobile number"
+                placeholder="Search by name, email, mobile number, or college"
                 value={studentTableSearch}
                 onChange={(e) => setStudentTableSearch(e.target.value)}
                 className="border p-2 rounded text-sm w-full sm:w-72"
@@ -1231,7 +1235,7 @@ export default function UserManagerPage() {
                 onChange={(e) => setRoleFilter(e.target.value)}
                 className="border p-2 rounded text-sm"
               >
-                <option value="">All LMS ({roleCounts.all})</option>
+                <option value="">All Students ({roleCounts.all})</option>
                 <option value="student">
                   Student — {getScopedStudentRole(null)} ({roleCounts.student})
                 </option>
@@ -1270,6 +1274,8 @@ export default function UserManagerPage() {
                     <th className="border p-2">Regd. No.</th>
                     <th className="border p-2">Name</th>
                     <th className="border p-2">Email</th>
+                    <th className="border p-2">College</th>
+                    <th className="border p-2">Date of Joining</th>
                     <th className="border p-2">Role</th>
                     <th className="border p-2">Class</th>
                     <th className="border p-2">Actions</th>
@@ -1283,6 +1289,10 @@ export default function UserManagerPage() {
                       </td>
                       <td className="border p-2">{s.name}</td>
                       <td className="border p-2">{s.email}</td>
+                      <td className="border p-2">
+                        {s.college || s.collegeName || s.college_name || "-"}
+                      </td>
+                      <td className="border p-2">{s.dateOfJoining || "-"}</td>
                       <td className="border p-2">{renderStudentRoleCell(s)}</td>
                       <td className="border p-2">
                         {Array.isArray(s.classIds) && s.classIds.length > 0
