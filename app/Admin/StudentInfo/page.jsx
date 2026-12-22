@@ -53,6 +53,13 @@ function renderStudentRoleCell(student) {
   );
 }
 
+function getStudentRoleLabel(student) {
+  if (studentHasCrtRole(student)) return "CRT Student";
+  if (studentHasInternshipRole(student)) return "Internship";
+  if (studentHasSkillwinsRole(student)) return "Skillwins";
+  return "Student";
+}
+
 function formatAccountCreated(value) {
   if (value == null || value === "") return "-";
   try {
@@ -87,6 +94,7 @@ export default function StudentListPage() {
   const [deptFilter, setDeptFilter] = useState(""); // branch / department
   const [courseFilter, setCourseFilter] = useState(""); // course title
   const [batchFilter, setBatchFilter] = useState(""); // classId / batch
+  const [collegeFilter, setCollegeFilter] = useState(""); // college name
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -348,6 +356,15 @@ export default function StudentListPage() {
     )
   ).sort((a, b) => a.localeCompare(b));
 
+  const colleges = Array.from(
+    new Set(
+      students
+        .map((s) => s.college || s.collegeName || s.collegeUniversity || "")
+        .map((college) => String(college).trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
   // Students filtered by search, lock, role, department, course and batch (for table and summary)
   const filteredStudents = students.filter((s) => {
     if (searchQuery.trim()) {
@@ -355,16 +372,21 @@ export default function StudentListPage() {
       const qDigits = q.replace(/\D/g, "");
       const name = String(s.name || s.studentName || "").toLowerCase();
       const email = String(s.email || "").toLowerCase();
+      const college = String(s.college || s.collegeName || s.collegeUniversity || "").toLowerCase();
       const phone = String(s.phone1 || s.phone || s.phone2 || "").replace(/\D/g, "");
       const matchName = name.includes(q);
       const matchEmail = email.includes(q);
+      const matchCollege = college.includes(q);
       const matchPhone = qDigits.length > 0 && phone.includes(qDigits);
-      if (!matchName && !matchEmail && !matchPhone) return false;
+      if (!matchName && !matchEmail && !matchCollege && !matchPhone) return false;
     }
     const isLocked = Boolean(s.locked);
     if (lockFilter === "locked" && !isLocked) return false;
     if (lockFilter === "unlocked" && isLocked) return false;
     if (roleFilter && !matchesStudentRoleFilter(s, roleFilter)) return false;
+
+    const college = String(s.college || s.collegeName || s.collegeUniversity || "").trim();
+    if (collegeFilter && college !== collegeFilter) return false;
 
     const dept = s.branch || s.department || "";
     if (deptFilter && dept !== deptFilter) return false;
@@ -381,6 +403,56 @@ export default function StudentListPage() {
 
     return true;
   });
+
+  function handleDownloadStudents() {
+    if (filteredStudents.length === 0) {
+      alert("No students match the current filters.");
+      return;
+    }
+
+    const headers = [
+      "Name",
+      "Email",
+      "College",
+      "Role",
+      "Phone",
+      "Account Created",
+      "Course",
+      "Total Fee",
+      "Paid Fee",
+      "Due",
+    ];
+    const escapeCsv = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const rows = filteredStudents.map((s) => {
+      const totalFee = Number(s.totalFee ?? 0);
+      const paidFee = Number(s.PayedFee ?? s.payedFee ?? 0);
+      const coursesValue = Array.isArray(s.coursesTitle)
+        ? s.coursesTitle.join(", ")
+        : s.coursesTitle || s.courseTitle || "";
+      return [
+        s.name || s.studentName || "",
+        s.email || "",
+        s.college || s.collegeName || s.collegeUniversity || "",
+        getStudentRoleLabel(s),
+        s.phone1 || s.phone || s.phone2 || "",
+        formatAccountCreated(s.createdAt),
+        coursesValue,
+        totalFee,
+        paidFee,
+        Math.max(totalFee - paidFee, 0),
+      ].map(escapeCsv).join(",");
+    });
+    const csv = [headers.map(escapeCsv).join(","), ...rows].join("\r\n");
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `students${collegeFilter ? `-${collegeFilter.replace(/[^a-z0-9]+/gi, "-")}` : ""}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
 
   // Helper to safely parse JSON responses
   async function safeParseJsonResponse(res) {
@@ -943,7 +1015,7 @@ export default function StudentListPage() {
         <div className="mb-4 flex items-center gap-2 flex-wrap">
           <input
             type="search"
-            placeholder="Search by name, email, or mobile number"
+            placeholder="Search by name, email, mobile number, or college"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             disabled={isProcessingPayment}
@@ -1026,7 +1098,34 @@ export default function StudentListPage() {
               </option>
             ))}
           </select>
-          {(roleFilter || searchQuery || lockFilter !== "all" || deptFilter || courseFilter || batchFilter) && (
+          <select
+            value={collegeFilter}
+            onChange={(e) => setCollegeFilter(e.target.value)}
+            disabled={isProcessingPayment}
+            className={`border rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-green-500 ${
+              isProcessingPayment ? "bg-gray-100 cursor-not-allowed" : ""
+            }`}
+          >
+            <option value="">All Colleges</option>
+            {colleges.map((college) => (
+              <option key={college} value={college}>
+                {college}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleDownloadStudents}
+            disabled={isProcessingPayment || filteredStudents.length === 0}
+            className={`rounded px-3 py-2 text-white ${
+              isProcessingPayment || filteredStudents.length === 0
+                ? "bg-gray-300 cursor-not-allowed"
+                : "bg-green-600 hover:bg-green-700"
+            }`}
+          >
+            Download CSV
+          </button>
+          {(roleFilter || searchQuery || lockFilter !== "all" || deptFilter || courseFilter || batchFilter || collegeFilter) && (
             <span className="text-sm text-gray-500">
               {filteredStudents.length} / {students.length}
             </span>
@@ -1045,6 +1144,7 @@ export default function StudentListPage() {
                   <th className="border p-2">S.No</th>
                   <th className="border p-2">Name</th>
                   <th className="border p-2">Email</th>
+                  <th className="border p-2">College</th>
                   <th className="border p-2">Role</th>
                   <th className="border p-2">Password</th>
                   <th className="border p-2">Phone</th>
@@ -1063,6 +1163,9 @@ export default function StudentListPage() {
                     <td className="border p-2 text-center">{index + 1}</td>
                     <td className="border p-2">{s.name}</td>
                     <td className="border p-2">{s.email}</td>
+                    <td className="border p-2">
+                      {s.college || s.collegeName || s.collegeUniversity || "-"}
+                    </td>
                     <td className="border p-2">{renderStudentRoleCell(s)}</td>
                     <td className="border p-2">{s.password || "-"}</td>
                     <td className="border p-2">
@@ -1216,7 +1319,7 @@ export default function StudentListPage() {
         {students.length > 0 && (
           <div className="mt-6 bg-gray-50 p-4 rounded-lg border">
             <h3 className="text-lg font-semibold mb-4 text-center text-gray-800">
-              📊 Fee Summary {roleFilter || searchQuery || lockFilter !== "all" ? `(filtered: ${filteredStudents.length})` : ""}
+              📊 Fee Summary {roleFilter || searchQuery || lockFilter !== "all" || deptFilter || courseFilter || batchFilter || collegeFilter ? `(filtered: ${filteredStudents.length})` : ""}
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <div className="bg-white p-4 rounded-lg border text-center">
