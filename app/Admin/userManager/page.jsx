@@ -45,7 +45,12 @@ import {
   studentHasInternshipRole,
   studentHasSkillwinsRole,
   resolveStudentRoleFieldsForSave,
+  getStudentCollege,
 } from "@/lib/studentRole";
+import {
+  getAdmissionEmail,
+  mergeAdmissionResponseIntoStudent,
+} from "@/lib/admissionResponse";
 
 function matchesStudentSearch(student, rawQuery) {
   const q = String(rawQuery || "").trim().toLowerCase();
@@ -53,9 +58,7 @@ function matchesStudentSearch(student, rawQuery) {
   const qDigits = q.replace(/\D/g, "");
   const name = String(student?.name || student?.studentName || "").toLowerCase();
   const email = String(student?.email || "").toLowerCase();
-  const college = String(
-    student?.college || student?.collegeName || student?.college_name || ""
-  ).toLowerCase();
+  const college = getStudentCollege(student).toLowerCase();
   const phone = String(student?.phone1 || student?.phone || student?.phone2 || "").replace(
     /\D/g,
     ""
@@ -143,11 +146,37 @@ export default function UserManagerPage() {
   }, []);
 
   const fetchStudents = useCallback(async () => {
-    const snap = await getDocs(collection(db, "students"));
-    const list = normalizeStudentsForAdmin(
-      snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    const [snap, formsSnap] = await Promise.all([
+      getDocs(collection(db, "students")),
+      getDocs(collection(db, "registerForms")),
+    ]);
+    const rawStudents = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const admissionByEmail = new Map();
+
+    await Promise.all(
+      formsSnap.docs.map(async (formDoc) => {
+        const form = formDoc.data() || {};
+        const questions = Array.isArray(form.questions) ? form.questions : [];
+        if (!questions.length) return;
+        const responseSnap = await getDocs(
+          collection(db, "registerForms", formDoc.id, "responses")
+        );
+        responseSnap.docs.forEach((responseDoc) => {
+          const response = responseDoc.data() || {};
+          if (response.status !== "approved") return;
+          const email = getAdmissionEmail(response, questions);
+          if (email) admissionByEmail.set(email, { response, questions });
+        });
+      })
     );
-    setStudents(list);
+
+    const mergedStudents = rawStudents.map((student) => {
+      const admission = admissionByEmail.get(String(student.email || "").trim().toLowerCase());
+      return admission
+        ? mergeAdmissionResponseIntoStudent(student, admission.response, admission.questions)
+        : student;
+    });
+    setStudents(normalizeStudentsForAdmin(mergedStudents));
   }, []);
 
   const fetchCourses = useCallback(async () => {
@@ -1290,7 +1319,7 @@ export default function UserManagerPage() {
                       <td className="border p-2">{s.name}</td>
                       <td className="border p-2">{s.email}</td>
                       <td className="border p-2">
-                        {s.college || s.collegeName || s.college_name || "-"}
+                        {getStudentCollege(s) || "-"}
                       </td>
                       <td className="border p-2">{s.dateOfJoining || "-"}</td>
                       <td className="border p-2">{renderStudentRoleCell(s)}</td>

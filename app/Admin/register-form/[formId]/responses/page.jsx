@@ -8,6 +8,7 @@ import { signOut, onAuthStateChanged } from "firebase/auth";
 import { auth, db, firestoreHelpers } from "../../../../../lib/firebase";
 import { makeAuthenticatedRequest } from "../../../../../lib/authUtils";
 import { resolveStudentRoleFieldsForSave } from "../../../../../lib/studentRole";
+import { buildAdmissionDetails } from "../../../../../lib/admissionResponse";
 
 function formatDate(iso) {
   if (!iso) return "—";
@@ -64,12 +65,32 @@ function responseSearchText(response, questions) {
       title.includes("whatsapp");
 
     if (isName || isEmail || isMobile) {
-      const value = response.answers?.[question.id];
+      const value = responseAnswers(response, questions)[question.id];
       if (Array.isArray(value)) searchable.push(value.join(" "));
       else if (value !== undefined && value !== null) searchable.push(value);
     }
   }
   return normalizeSearchText(searchable.join(" "));
+}
+
+/**
+ * Keep response rendering compatible with both document shapes:
+ * { answers: { [questionId]: value } } and documents where question IDs are
+ * stored directly on the response document.
+ */
+function responseAnswers(response, questions) {
+  const nestedAnswers = response?.answers;
+  const directAnswers = Object.fromEntries(
+    (questions || [])
+      .filter((question) => Object.prototype.hasOwnProperty.call(response || {}, question.id))
+      .map((question) => [question.id, response[question.id]])
+  );
+
+  if (nestedAnswers && typeof nestedAnswers === "object" && !Array.isArray(nestedAnswers)) {
+    return { ...directAnswers, ...nestedAnswers };
+  }
+
+  return directAnswers;
 }
 
 /** Get display text for an answer given the question (for options we resolve index to label) */
@@ -106,7 +127,7 @@ function computeChoiceStats(question, responses) {
   const numericValues = [];
 
   for (const res of responses) {
-    const raw = res.answers?.[question.id];
+    const raw = responseAnswers(res, [question])[question.id];
     if (raw === undefined || raw === null) continue;
 
     if (question.type === "checkbox" && Array.isArray(raw)) {
@@ -225,6 +246,11 @@ function buildStudentPayload(questions, answers) {
   if (fatherQ && getAnswerRaw(fatherQ)) payload.fatherName = getAnswerRaw(fatherQ);
   const addressQ = questions.find((q) => titleLower(q.title).includes("address"));
   if (addressQ && getAnswerRaw(addressQ)) payload.address = getAnswerRaw(addressQ);
+  const collegeQ = questions.find((q) => {
+    const title = titleLower(q.title);
+    return title.includes("college") || title.includes("university");
+  });
+  if (collegeQ && getAnswerRaw(collegeQ)) payload.college = getAnswer(collegeQ);
 
   return payload;
 }
@@ -337,7 +363,7 @@ export default function FormResponsesPage() {
           const alreadyChecking = authCheckInFlight[r.id];
           if (alreadyKnown || alreadyChecking) return null;
 
-          const payload = buildStudentPayload(questions, r.answers);
+          const payload = buildStudentPayload(questions, responseAnswers(r, questions));
           const email = String(payload?.email || "").trim();
           if (!email || email === "unknown@example.com") return null;
 
@@ -515,7 +541,7 @@ export default function FormResponsesPage() {
 
   function openEditResponse(res) {
     setEditingResponse(res);
-    setEditAnswers({ ...(res.answers || {}) });
+    setEditAnswers({ ...responseAnswers(res, form?.questions || []) });
     setEditRole(roleFromResponse(res));
   }
 
@@ -540,11 +566,26 @@ export default function FormResponsesPage() {
           editRole,
           studentSnap.docs[0]?.data()?.collegeSubdomain
         );
+        const studentUpdate = {
+          ...roleFields,
+          admissionDetails: buildAdmissionDetails(
+            { ...editingResponse, answers: editAnswers },
+            form?.questions || []
+          ),
+          admissionFormId: formId,
+          ...(editedPayload.college
+            ? {
+                college: editedPayload.college,
+                collegeName: editedPayload.college,
+                collegeUniversity: editedPayload.college,
+              }
+            : {}),
+        };
         await Promise.all(
           studentSnap.docs.map((studentDoc) =>
             firestoreHelpers.updateDoc(
               firestoreHelpers.doc(db, "students", studentDoc.id),
-              roleFields
+              studentUpdate
             )
           )
         );
@@ -567,7 +608,14 @@ export default function FormResponsesPage() {
 
   async function handleApprove(res, selectedRole = roleFromResponse(res)) {
     const questions = form?.questions || [];
-    const payload = applySelectedRole(buildStudentPayload(questions, res.answers), selectedRole);
+    const payload = applySelectedRole(
+      {
+        ...buildStudentPayload(questions, responseAnswers(res, questions)),
+        admissionDetails: buildAdmissionDetails(res, questions),
+        admissionFormId: formId,
+      },
+      selectedRole
+    );
     if (!payload.email || payload.email === "unknown@example.com") {
       alert("This submission has no email. Add an Email question to the form or ensure the user filled it.");
       return;
@@ -638,7 +686,7 @@ export default function FormResponsesPage() {
   async function handleReject(res) {
     setActioningId(res.id);
     try {
-      const payload = buildStudentPayload(form?.questions || [], res.answers);
+      const payload = buildStudentPayload(form?.questions || [], responseAnswers(res, form?.questions || []));
       if (payload.email && payload.email !== "unknown@example.com") {
         const revokeResponse = await makeAuthenticatedRequest("/api/revoke-student-login", {
           method: "POST",
@@ -785,7 +833,7 @@ export default function FormResponsesPage() {
                     ? filteredResponses
                         .map((r) => ({
                           id: r.id,
-                          text: answerDisplay(q, r.answers?.[q.id]),
+                          text: answerDisplay(q, responseAnswers(r, questions)[q.id]),
                           at: r.submittedAt,
                         }))
                         .filter((a) => a.text !== "—")
@@ -932,7 +980,7 @@ export default function FormResponsesPage() {
                             {q.title || "Question"}
                           </dt>
                           <dd className="mt-1 whitespace-pre-wrap text-sm text-slate-900">
-                            {answerDisplay(q, res.answers?.[q.id])}
+                            {answerDisplay(q, responseAnswers(res, questions)[q.id])}
                           </dd>
                         </motion.div>
                       ))}
@@ -1227,8 +1275,8 @@ export default function FormResponsesPage() {
                       </td>
                       {questions.map((q) => (
                         <td key={q.id} className="max-w-[180px] px-4 py-3 text-gray-900">
-                          <span className="line-clamp-2 block" title={answerDisplay(q, res.answers?.[q.id])}>
-                            {answerDisplay(q, res.answers?.[q.id])}
+                          <span className="line-clamp-2 block" title={answerDisplay(q, responseAnswers(res, questions)[q.id])}>
+                            {answerDisplay(q, responseAnswers(res, questions)[q.id])}
                           </span>
                         </td>
                       ))}

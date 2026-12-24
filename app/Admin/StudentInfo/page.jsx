@@ -18,7 +18,12 @@ import {
   studentHasCrtRole,
   studentHasInternshipRole,
   studentHasSkillwinsRole,
+  getStudentCollege,
 } from "@/lib/studentRole";
+import {
+  getAdmissionEmail,
+  mergeAdmissionResponseIntoStudent,
+} from "@/lib/admissionResponse";
 
 function renderStudentRoleCell(student) {
   const hasInternship = studentHasInternshipRole(student);
@@ -51,6 +56,21 @@ function renderStudentRoleCell(student) {
       )}
     </div>
   );
+}
+
+function normalizeCollegeKey(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/['’]s\b/g, "")
+    .replace(/&/g, " and ")
+    .replace(/\bp\s*\.??\s*b\s*\.?\b/g, "pb")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (word === "siddharth" ? "siddhartha" : word))
+    .sort()
+    .join(" ");
 }
 
 function getStudentRoleLabel(student) {
@@ -319,11 +339,45 @@ export default function StudentListPage() {
 
   async function fetchStudents() {
     setLoading(true);
-    const snap = await getDocs(collection(db, "students"));
-    setStudents(
-      normalizeStudentsForAdmin(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-    );
-    setLoading(false);
+    try {
+      const [snap, formsSnap] = await Promise.all([
+        getDocs(collection(db, "students")),
+        getDocs(collection(db, "registerForms")),
+      ]);
+      const students = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const admissionByEmail = new Map();
+
+      await Promise.all(
+        formsSnap.docs.map(async (formDoc) => {
+          const form = formDoc.data() || {};
+          const questions = Array.isArray(form.questions) ? form.questions : [];
+          if (!questions.length) return;
+          const responseSnap = await getDocs(
+            collection(db, "registerForms", formDoc.id, "responses")
+          );
+          responseSnap.docs.forEach((responseDoc) => {
+            const response = responseDoc.data() || {};
+            if (response.status !== "approved") return;
+            const email = getAdmissionEmail(response, questions);
+            if (email) admissionByEmail.set(email, { response, questions });
+          });
+        })
+      );
+
+      const mergedStudents = students.map((student) => {
+        const admission = admissionByEmail.get(String(student.email || "").trim().toLowerCase());
+        return admission
+          ? mergeAdmissionResponseIntoStudent(student, admission.response, admission.questions)
+          : student;
+      });
+
+      setStudents(normalizeStudentsForAdmin(mergedStudents));
+    } catch (error) {
+      console.error("Failed to load students and admission details:", error);
+      setStudents([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
 
@@ -357,13 +411,21 @@ export default function StudentListPage() {
   ).sort((a, b) => a.localeCompare(b));
 
   const colleges = Array.from(
-    new Set(
-      students
-        .map((s) => s.college || s.collegeName || s.collegeUniversity || "")
-        .map((college) => String(college).trim())
-        .filter(Boolean)
-    )
-  ).sort((a, b) => a.localeCompare(b));
+    students.reduce((collegeMap, student) => {
+      const college = String(getStudentCollege(student) || "").trim();
+      const key = normalizeCollegeKey(college);
+      if (key) {
+        const existing = collegeMap.get(key);
+        const lowercaseCollege = college.toLowerCase().replace(/\s+/g, " ");
+        if (!existing || lowercaseCollege.length > existing.length) {
+          collegeMap.set(key, lowercaseCollege);
+        }
+      }
+      return collegeMap;
+    }, new Map())
+  )
+    .map(([, college]) => college)
+    .sort((a, b) => a.localeCompare(b));
 
   // Students filtered by search, lock, role, department, course and batch (for table and summary)
   const filteredStudents = students.filter((s) => {
@@ -372,7 +434,7 @@ export default function StudentListPage() {
       const qDigits = q.replace(/\D/g, "");
       const name = String(s.name || s.studentName || "").toLowerCase();
       const email = String(s.email || "").toLowerCase();
-      const college = String(s.college || s.collegeName || s.collegeUniversity || "").toLowerCase();
+      const college = getStudentCollege(s).toLowerCase();
       const phone = String(s.phone1 || s.phone || s.phone2 || "").replace(/\D/g, "");
       const matchName = name.includes(q);
       const matchEmail = email.includes(q);
@@ -385,8 +447,9 @@ export default function StudentListPage() {
     if (lockFilter === "unlocked" && isLocked) return false;
     if (roleFilter && !matchesStudentRoleFilter(s, roleFilter)) return false;
 
-    const college = String(s.college || s.collegeName || s.collegeUniversity || "").trim();
-    if (collegeFilter && college !== collegeFilter) return false;
+    const college = normalizeCollegeKey(getStudentCollege(s));
+    const selectedCollege = normalizeCollegeKey(collegeFilter);
+    if (selectedCollege && college !== selectedCollege) return false;
 
     const dept = s.branch || s.department || "";
     if (deptFilter && dept !== deptFilter) return false;
@@ -432,7 +495,7 @@ export default function StudentListPage() {
       return [
         s.name || s.studentName || "",
         s.email || "",
-        s.college || s.collegeName || s.collegeUniversity || "",
+        getStudentCollege(s),
         getStudentRoleLabel(s),
         s.phone1 || s.phone || s.phone2 || "",
         formatAccountCreated(s.createdAt),
@@ -1164,7 +1227,7 @@ export default function StudentListPage() {
                     <td className="border p-2">{s.name}</td>
                     <td className="border p-2">{s.email}</td>
                     <td className="border p-2">
-                      {s.college || s.collegeName || s.collegeUniversity || "-"}
+                      {String(getStudentCollege(s) || "-").toLowerCase()}
                     </td>
                     <td className="border p-2">{renderStudentRoleCell(s)}</td>
                     <td className="border p-2">{s.password || "-"}</td>
@@ -1251,7 +1314,7 @@ export default function StudentListPage() {
                           const regNo =
                             s.regdNo || s.regNo || s.registrationNumber || s.regnNo || "";
                           if (regNo) params.set("regNo", regNo);
-                          const college = s.college || s.collegeUniversity || "";
+                          const college = getStudentCollege(s);
                           if (college) params.set("college", college);
                           if (s.dateOfJoining) params.set("from", s.dateOfJoining);
                           if (s.dateOfCompletion || s.internshipTo) {
