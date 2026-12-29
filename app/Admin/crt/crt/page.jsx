@@ -236,34 +236,43 @@ export default function CRTManager() {
         db,
         ...tenantSegments(collegeSubdomain, "students")
       );
+      const studentCollections = [studentsRef];
+      if (collegeSubdomain) {
+        // Register-form approvals are persisted in the legacy root collection.
+        // Read it as well so CRT-role approvals appear in this manager.
+        studentCollections.push(firestoreHelpers.collection(db, "students"));
+      }
       const crtRoleValues = getCrtStudentRoleQueryValues(collegeSubdomain);
       const internshipRoleValues = getInternshipRoleQueryValues(collegeSubdomain);
-      const [flagSnap, crtRoleSnap, internshipRoleSnap] = await Promise.all([
-        firestoreHelpers.getDocs(
-          firestoreHelpers.query(
-            studentsRef,
-            firestoreHelpers.where("isCrt", "==", true)
+      const getRoleSnapshots = (field, operator, values) =>
+        Promise.all(
+          studentCollections.map((collectionRef) =>
+            firestoreHelpers.getDocs(
+              firestoreHelpers.query(
+                collectionRef,
+                firestoreHelpers.where(field, operator, values)
+              )
+            )
           )
-        ),
-        firestoreHelpers.getDocs(
-          firestoreHelpers.query(
-            studentsRef,
-            firestoreHelpers.where("role", "in", crtRoleValues)
-          )
-        ),
+        );
+      const [flagSnaps, crtRoleSnaps, internshipRoleSnaps] = await Promise.all([
+        getRoleSnapshots("isCrt", "==", true),
+        getRoleSnapshots("role", "in", crtRoleValues),
         // Dual-role students can have Internship as their primary `role` while
         // still carrying the CRT role in `roles` / `isCrt`.
-        firestoreHelpers.getDocs(
-          firestoreHelpers.query(
-            studentsRef,
-            firestoreHelpers.where("role", "in", internshipRoleValues)
-          )
-        ),
+        getRoleSnapshots("role", "in", internshipRoleValues),
       ]);
       const byDocId = new Map();
-      [...flagSnap.docs, ...crtRoleSnap.docs, ...internshipRoleSnap.docs].forEach((d) => {
-        byDocId.set(d.id, { id: d.id, ...d.data() });
-      });
+      [...flagSnaps, ...crtRoleSnaps, ...internshipRoleSnaps]
+        .flatMap((snapshot) => snapshot.docs)
+        .forEach((d) => {
+          const data = d.data();
+          const belongsToActiveCollege =
+            !collegeSubdomain ||
+            !data.collegeSubdomain ||
+            belongsToCollegeTenant(data, collegeSubdomain);
+          if (belongsToActiveCollege) byDocId.set(d.id, { id: d.id, ...data });
+        });
       const list = mergeCrtStudentsForAdmin(
         [],
         normalizeStudentsForAdmin([...byDocId.values()])
