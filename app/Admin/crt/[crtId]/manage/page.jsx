@@ -45,6 +45,17 @@ function getRowField(row, names) {
   return "";
 }
 
+function normalizeLiveClassLink(chapter) {
+  const value =
+    chapter?.liveClassLink ??
+    chapter?.LiveClassLink ??
+    chapter?.liveClassURL ??
+    chapter?.liveClassUrl ??
+    chapter?.liveClass ??
+    "";
+  return typeof value === "string" ? value.trim() : "";
+}
+
 /** Map answer cell (A-D, 1-4, or option text) to option indices. */
 function mapAnswerToIndices(answerCell, options) {
   if (answerCell == null) return [];
@@ -298,7 +309,10 @@ export default function ManageCRTCourses() {
           "chapters"
         )
       );
-      let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      let list = snap.docs.map((d) => {
+        const data = d.data() || {};
+        return { id: d.id, ...data, liveClassLink: normalizeLiveClassLink(data) };
+      });
       if (!chaptersNeedRenumbering(list)) {
         return sortChaptersByOrder(list);
       }

@@ -55,6 +55,17 @@ function getEmbedUrl(url) {
   return url;
 }
 
+function normalizeLiveClassLink(chapter) {
+  const value =
+    chapter?.liveClassLink ??
+    chapter?.LiveClassLink ??
+    chapter?.liveClassURL ??
+    chapter?.liveClassUrl ??
+    chapter?.liveClass ??
+    "";
+  return typeof value === "string" ? value.trim() : "";
+}
+
 function programFromCrtDoc(id, data) {
   if (!data) return null;
   return {
@@ -451,7 +462,14 @@ export default function CRTCoursePage() {
         );
         const chaptersQuery = query(chaptersRef, orderBy("order", "asc"));
         const chaptersSnap = await getDocs(chaptersQuery);
-        const chapterList = chaptersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const chapterList = chaptersSnap.docs.map((d) => {
+          const data = d.data() || {};
+          return {
+            id: d.id,
+            ...data,
+            liveClassLink: normalizeLiveClassLink(data),
+          };
+        });
         setChapters(chapterList);
 
         try {
@@ -878,9 +896,9 @@ export default function CRTCoursePage() {
                                 <DocumentTextIcon className="w-4 h-4" />
                                 PPT
                               </button>
-                              {ch.liveClassLink && (
+                              {normalizeLiveClassLink(ch) && (
                                 <a
-                                  href={ch.liveClassLink}
+                                  href={normalizeLiveClassLink(ch)}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200 text-sm font-medium"

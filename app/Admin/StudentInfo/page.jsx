@@ -380,7 +380,6 @@ export default function StudentListPage() {
     }
   }
 
-
   const departments = Array.from(
     new Set(
       students

@@ -17,6 +17,8 @@ import { useAdminAccess } from "../../AdminAccessContext";
 import { tenantSegments } from "@/lib/tenantPath";
 import {
   getCrtStudentRoleQueryValues,
+  getInternshipRoleQueryValues,
+  belongsToCollegeTenant,
   mergeCrtStudentsForAdmin,
   normalizeStudentsForAdmin,
 } from "@/lib/studentRole";
@@ -36,6 +38,7 @@ export default function CRTManager() {
   const [deletingCourseId, setDeletingCourseId] = useState("");
   const [allCrtCourses, setAllCrtCourses] = useState([]);
   const [courseSearch, setCourseSearch] = useState("");
+  const [coursePage, setCoursePage] = useState(1);
   const [selectedCourseIds, setSelectedCourseIds] = useState([]);
   const [assigningCourses, setAssigningCourses] = useState(false);
 
@@ -79,13 +82,17 @@ export default function CRTManager() {
   const [assigningStudentId, setAssigningStudentId] = useState("");
   const [removingStudentId, setRemovingStudentId] = useState("");
   const [selectedStudentToAssign, setSelectedStudentToAssign] = useState("");
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
+  const [studentSearch, setStudentSearch] = useState("");
   const [crtBatches, setCrtBatches] = useState([]);
+  const [batchesByCrt, setBatchesByCrt] = useState({});
   const [selectedBatchId, setSelectedBatchId] = useState("");
   const [newBatchName, setNewBatchName] = useState("");
   const [creatingBatch, setCreatingBatch] = useState(false);
   const [removingBatchStudentId, setRemovingBatchStudentId] = useState("");
   const [batchStudents, setBatchStudents] = useState([]);
   const [editingBatchId, setEditingBatchId] = useState("");
+  const [editingBatchCrtId, setEditingBatchCrtId] = useState("");
   const [editingBatchName, setEditingBatchName] = useState("");
   const [editingBatchCapacity, setEditingBatchCapacity] = useState("");
   const [savingBatch, setSavingBatch] = useState(false);
@@ -128,13 +135,34 @@ export default function CRTManager() {
     [batchStudents]
   );
 
+  const sameCollegeCrtStudents = useMemo(
+    () =>
+      crtStudents.filter(
+        (student) =>
+          student &&
+          (!student.collegeSubdomain ||
+            belongsToCollegeTenant(student, collegeSubdomain))
+      ),
+    [crtStudents, collegeSubdomain]
+  );
+
   const availableForBatch = useMemo(
     () =>
       selectedBatchId
-        ? crtStudents.filter((s) => s && !batchStudentIds.has(s.id))
+        ? sameCollegeCrtStudents.filter((s) => !batchStudentIds.has(s.id))
         : [],
-    [crtStudents, selectedBatchId, batchStudentIds]
+    [sameCollegeCrtStudents, selectedBatchId, batchStudentIds]
   );
+
+  const filteredAvailableForBatch = useMemo(() => {
+    const query = studentSearch.trim().toLowerCase();
+    if (!query) return availableForBatch;
+    return availableForBatch.filter((student) =>
+      [student.name, student.studentName, student.regdNo, student.email, student.phone]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query))
+    );
+  }, [availableForBatch, studentSearch]);
 
   const fetchCrts = useCallback(async function fetchCrts() {
     const snap = await firestoreHelpers.getDocs(
@@ -154,7 +182,15 @@ export default function CRTManager() {
 
   useEffect(() => {
     setSelectedStudentToAssign("");
+    setSelectedStudentIds([]);
+    setStudentSearch("");
   }, [selectedCrtId]);
+
+  useEffect(() => {
+    setSelectedStudentToAssign("");
+    setSelectedStudentIds([]);
+    setStudentSearch("");
+  }, [selectedBatchId]);
 
   const fetchAllCrtCourses = useCallback(async function fetchAllCrtCourses() {
     const snap = await firestoreHelpers.getDocs(
@@ -176,6 +212,24 @@ export default function CRTManager() {
     );
   }, [allCrtCourses, courseSearch]);
 
+  const coursesPerPage = 6;
+  const totalCoursePages = Math.max(
+    1,
+    Math.ceil(filteredAssignCourses.length / coursesPerPage)
+  );
+  const paginatedAssignCourses = useMemo(() => {
+    const start = (coursePage - 1) * coursesPerPage;
+    return filteredAssignCourses.slice(start, start + coursesPerPage);
+  }, [coursePage, filteredAssignCourses]);
+
+  useEffect(() => {
+    setCoursePage(1);
+  }, [courseSearch]);
+
+  useEffect(() => {
+    if (coursePage > totalCoursePages) setCoursePage(totalCoursePages);
+  }, [coursePage, totalCoursePages]);
+
   const fetchCrtStudents = useCallback(async function fetchCrtStudents() {
     try {
       const studentsRef = firestoreHelpers.collection(
@@ -183,7 +237,8 @@ export default function CRTManager() {
         ...tenantSegments(collegeSubdomain, "students")
       );
       const crtRoleValues = getCrtStudentRoleQueryValues(collegeSubdomain);
-      const [flagSnap, roleSnap] = await Promise.all([
+      const internshipRoleValues = getInternshipRoleQueryValues(collegeSubdomain);
+      const [flagSnap, crtRoleSnap, internshipRoleSnap] = await Promise.all([
         firestoreHelpers.getDocs(
           firestoreHelpers.query(
             studentsRef,
@@ -196,9 +251,17 @@ export default function CRTManager() {
             firestoreHelpers.where("role", "in", crtRoleValues)
           )
         ),
+        // Dual-role students can have Internship as their primary `role` while
+        // still carrying the CRT role in `roles` / `isCrt`.
+        firestoreHelpers.getDocs(
+          firestoreHelpers.query(
+            studentsRef,
+            firestoreHelpers.where("role", "in", internshipRoleValues)
+          )
+        ),
       ]);
       const byDocId = new Map();
-      [...flagSnap.docs, ...roleSnap.docs].forEach((d) => {
+      [...flagSnap.docs, ...crtRoleSnap.docs, ...internshipRoleSnap.docs].forEach((d) => {
         byDocId.set(d.id, { id: d.id, ...d.data() });
       });
       const list = mergeCrtStudentsForAdmin(
@@ -285,6 +348,37 @@ export default function CRTManager() {
     },
     [selectedBatchId, collegeSubdomain]
   );
+
+  const fetchAllCrtBatches = useCallback(async function fetchAllCrtBatches() {
+    if (!crts.length) {
+      setBatchesByCrt({});
+      return;
+    }
+    const entries = await Promise.all(
+      crts.map(async (crt) => {
+        const snap = await firestoreHelpers.getDocs(
+          firestoreHelpers.collection(
+            db,
+            ...tenantSegments(collegeSubdomain, "crt"),
+            crt.id,
+            "batches"
+          )
+        );
+        return [
+          crt.id,
+          snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => (a.name || "").localeCompare(b.name || "")),
+        ];
+      })
+    );
+    setBatchesByCrt(Object.fromEntries(entries));
+  }, [collegeSubdomain, crts]);
+
+  useEffect(() => {
+    if (!user) return;
+    fetchAllCrtBatches();
+  }, [user, fetchAllCrtBatches]);
 
   const fetchBatchTests = useCallback(
     async function fetchBatchTests(targetCrtId, batchId) {
@@ -792,9 +886,55 @@ export default function CRTManager() {
     }
   }
 
-  async function createBatch(e) {
+  async function assignSelectedStudentsToBatch() {
+    if (!selectedCrtId || !selectedBatchId || selectedStudentIds.length === 0) return;
+    const studentsToAssign = selectedStudentIds
+      .map((studentId) => crtStudents.find((student) => student.id === studentId))
+      .filter(Boolean)
+      .filter((student) => !batchStudents.some((batchStudent) => batchStudent.studentId === student.id));
+
+    if (studentsToAssign.length === 0) {
+      alert("The selected students are already in this batch.");
+      setSelectedStudentIds([]);
+      return;
+    }
+
+    try {
+      setAssigningStudentId("bulk");
+      const studentsCollection = firestoreHelpers.collection(
+        db,
+        "crt",
+        selectedCrtId,
+        "batches",
+        selectedBatchId,
+        "students"
+      );
+      await Promise.all(
+        studentsToAssign.map((student) =>
+          firestoreHelpers.addDoc(studentsCollection, {
+            studentId: student.id,
+            studentName: student.name || student.studentName || "Unnamed",
+            regdNo: student.regdNo || "",
+            email: student.email || "",
+            phone: student.phone1 || student.phone || "",
+            assignedAt: new Date().toISOString(),
+          })
+        )
+      );
+      setSelectedStudentIds([]);
+      setStudentSearch("");
+      await fetchBatchStudents(selectedCrtId, selectedBatchId);
+    } catch (e) {
+      console.error(e);
+      alert("Failed to assign selected students to batch.");
+    } finally {
+      setAssigningStudentId("");
+    }
+  }
+
+  async function createBatch(e, targetCrtId = selectedCrtId) {
     e.preventDefault();
-    if (!selectedCrtId || !newBatchName.trim()) {
+    if (!targetCrtId || !newBatchName.trim()) {
       alert("Please select a CRT and enter a batch name.");
       return;
     }
@@ -812,7 +952,7 @@ export default function CRTManager() {
         firestoreHelpers.doc(
           db,
           ...tenantSegments(collegeSubdomain, "crt"),
-          selectedCrtId,
+          targetCrtId,
           "batches",
           batchId
         ),
@@ -824,7 +964,7 @@ export default function CRTManager() {
         { merge: true }
       );
       setNewBatchName("");
-      await fetchCrtBatches(selectedCrtId);
+      await fetchCrtBatches(targetCrtId);
       setSelectedBatchId(batchId);
     } catch (e) {
       console.error(e);
@@ -832,6 +972,13 @@ export default function CRTManager() {
     } finally {
       setCreatingBatch(false);
     }
+  }
+
+  async function createBatchForProgram(e, crtId) {
+    if (!crtId || !newBatchName.trim()) return;
+    setSelectedCrtId(crtId);
+    await createBatch(e, crtId);
+    await fetchAllCrtBatches();
   }
 
   useEffect(() => {
@@ -1020,7 +1167,9 @@ export default function CRTManager() {
     }
   }
 
-  function startEditBatch(batch) {
+  function startEditBatch(batch, targetCrtId = selectedCrtId) {
+    setSelectedCrtId(targetCrtId);
+    setEditingBatchCrtId(targetCrtId);
     setEditingBatchId(batch.id);
     setEditingBatchName(batch.name || "");
     setEditingBatchCapacity(
@@ -1032,7 +1181,8 @@ export default function CRTManager() {
 
   async function saveBatchEdit(e) {
     e.preventDefault();
-    if (!selectedCrtId || !editingBatchId || !editingBatchName.trim()) {
+    const targetCrtId = editingBatchCrtId || selectedCrtId;
+    if (!targetCrtId || !editingBatchId || !editingBatchName.trim()) {
       alert("Please enter a batch name.");
       return;
     }
@@ -1048,7 +1198,7 @@ export default function CRTManager() {
         firestoreHelpers.doc(
           db,
           ...tenantSegments(collegeSubdomain, "crt"),
-          selectedCrtId,
+          targetCrtId,
           "batches",
           editingBatchId
         ),
@@ -1057,7 +1207,8 @@ export default function CRTManager() {
       setEditingBatchId("");
       setEditingBatchName("");
       setEditingBatchCapacity("");
-      await fetchCrtBatches(selectedCrtId);
+      await fetchCrtBatches(targetCrtId);
+      await fetchAllCrtBatches();
     } catch (e) {
       console.error(e);
       alert("Failed to update batch.");
@@ -1066,8 +1217,8 @@ export default function CRTManager() {
     }
   }
 
-  async function deleteBatch(batchId) {
-    if (!selectedCrtId || !batchId) return;
+  async function deleteBatch(batchId, targetCrtId = selectedCrtId) {
+    if (!targetCrtId || !batchId) return;
     const confirmed = confirm(
       "Are you sure you want to delete this batch? This will remove all students assigned under this batch."
     );
@@ -1078,7 +1229,7 @@ export default function CRTManager() {
         firestoreHelpers.collection(
           db,
           ...tenantSegments(collegeSubdomain, "crt"),
-          selectedCrtId,
+          targetCrtId,
           "batches",
           batchId,
           "students"
@@ -1091,7 +1242,7 @@ export default function CRTManager() {
         firestoreHelpers.doc(
           db,
           ...tenantSegments(collegeSubdomain, "crt"),
-          selectedCrtId,
+          targetCrtId,
           "batches",
           batchId
         )
@@ -1108,7 +1259,8 @@ export default function CRTManager() {
         setBatchTestSections([]);
         setActiveBatchSectionIndex(0);
       }
-      await fetchCrtBatches(selectedCrtId);
+      await fetchCrtBatches(targetCrtId);
+      await fetchAllCrtBatches();
     } catch (e) {
       console.error(e);
       alert("Failed to delete batch.");
@@ -1494,6 +1646,7 @@ export default function CRTManager() {
               onChange={(e) => setSelectedCrtId(e.target.value)}
               className="w-full rounded-md border px-3 py-2"
             >
+              {crts.length === 0 && <option value="">No CRT programs yet</option>}
               {crts.map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.name || i.id}
@@ -1556,9 +1709,16 @@ export default function CRTManager() {
         </div>
 
     <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4">
-      <div className="mb-6">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="font-semibold">Create Course</h2>
+      <div className="border-b border-slate-200 pb-4">
+        <h2 className="font-semibold">CRT Course Library</h2>
+        <p className="mt-1 text-sm text-slate-500">Create reusable courses and assign them to the selected CRT program.</p>
+      </div>
+      <div className="p-5">
+      <div className="mb-8 rounded-xl border border-slate-200 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold">Create Course</h2>
+          </div>
           <button
             onClick={() => setShowCreateCourseForm(!showCreateCourseForm)}
             className="px-4 py-2 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
@@ -1567,7 +1727,7 @@ export default function CRTManager() {
           </button>
         </div>
         {showCreateCourseForm && (
-          <form onSubmit={createCourseInCrt} className="space-y-3 border-t pt-4">
+          <form onSubmit={createCourseInCrt} className="mt-4 space-y-3 border-t border-slate-200 pt-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <input
                 type="text"
@@ -1627,8 +1787,8 @@ export default function CRTManager() {
         )}
       </div>
 
-      <div className="mb-6">
-        <div className="flex items-center justify-between mb-3">
+      <div>
+        <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="font-semibold">Assign Courses to CRT</h2>
           {selectedCourseIds.length > 0 && (
             <span className="text-xs px-2 py-1 rounded bg-slate-100">
@@ -1642,13 +1802,16 @@ export default function CRTManager() {
           </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <div className="flex flex-1 min-w-[220px] items-center gap-2">
+          <div className="flex min-w-[220px] flex-1 items-center gap-2">
             <input
               type="search"
               value={courseSearch}
-              onChange={(e) => setCourseSearch(e.target.value)}
+              onChange={(e) => {
+                setCourseSearch(e.target.value);
+                setCoursePage(1);
+              }}
               placeholder="Search courses by title…"
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
             {courseSearch ? (
               <button
@@ -1694,8 +1857,8 @@ export default function CRTManager() {
             No courses match “{courseSearch.trim()}”.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredAssignCourses.map((c) => (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {paginatedAssignCourses.map((c) => (
               <div
                 key={c.id}
                 className="border rounded-lg p-3 flex flex-col justify-between hover:border-blue-300 hover:shadow-md transition-all cursor-pointer"
@@ -1750,13 +1913,118 @@ export default function CRTManager() {
             ))}
           </div>
         )}
+        {filteredAssignCourses.length > coursesPerPage && (
+          <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setCoursePage((page) => Math.max(1, page - 1))}
+              disabled={coursePage === 1}
+              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Previous courses
+            </button>
+            <span className="text-xs text-slate-500">
+              Page {coursePage} of {totalCoursePages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCoursePage((page) => Math.min(totalCoursePages, page + 1))}
+              disabled={coursePage === totalCoursePages}
+              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next courses
+            </button>
+          </div>
+        )}
       </div>
+    </div>
     </div>
 
     <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mb-4">
+        <h2 className="font-semibold">CRT Batches / Sections</h2>
+        <p className="text-sm text-slate-500">
+          Choose a CRT program to view and manage its batches.
+        </p>
+      </div>
+      <div className="space-y-2">
+        {crts.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">
+            Create a CRT program first. Its batch section will appear here.
+          </div>
+        ) : (
+          <>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <label htmlFor="crt-batches-program" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Select CRT program
+              </label>
+              <select
+                id="crt-batches-program"
+                value={selectedCrtId}
+                onChange={(e) => {
+                  setSelectedCrtId(e.target.value);
+                  setSelectedBatchId("");
+                  setNewBatchName("");
+                }}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              >
+                <option value="">Choose a program...</option>
+                {crts.map((crt) => (
+                  <option key={crt.id} value={crt.id}>{crt.name || crt.id}</option>
+                ))}
+              </select>
+            </div>
+            {crts.filter((crt) => crt.id === selectedCrtId).map((crt) => {
+          const programBatches = batchesByCrt[crt.id] || [];
+          const isActive = selectedCrtId === crt.id;
+          return (
+            <section key={crt.id} className={`rounded-xl border p-3 ${isActive ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}`}>
+              <button type="button" onClick={() => { setSelectedCrtId(crt.id); setSelectedBatchId(""); setNewBatchName(""); }} className="flex w-full items-center justify-between gap-3 text-left">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-800">{crt.name || crt.id}</h3>
+                  <p className="text-xs text-slate-500">{programBatches.length} batch{programBatches.length === 1 ? "" : "es"}</p>
+                </div>
+                <span className={`rounded-md px-3 py-1.5 text-xs font-medium ${isActive ? "bg-blue-600 text-white" : "border border-blue-200 bg-white text-blue-700"}`}>
+                  {isActive ? "Selected" : "Select"}
+                </span>
+              </button>
+              {isActive && <div className="mt-3 border-t border-blue-100 pt-3">
+              <form onSubmit={(e) => createBatchForProgram(e, crt.id)} className="mb-3 flex gap-2">
+                <input type="text" placeholder={`New batch for ${crt.name || "this program"}`} value={isActive ? newBatchName : ""} onFocus={() => setSelectedCrtId(crt.id)} onChange={(e) => { setSelectedCrtId(crt.id); setNewBatchName(e.target.value); }} className="w-full rounded-md border bg-white px-3 py-2 text-sm" disabled={creatingBatch} />
+                <button type="submit" disabled={!newBatchName.trim() || creatingBatch} className="rounded-md bg-emerald-600 px-4 py-2 text-sm text-white disabled:opacity-50">{creatingBatch ? "Creating..." : "Create batch"}</button>
+              </form>
+              {programBatches.length === 0 ? (
+                <p className="rounded-md border border-dashed border-slate-300 bg-white px-3 py-4 text-sm text-slate-500">No batches yet.</p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {programBatches.map((batch) => (
+                    <div key={batch.id} onClick={() => { setSelectedCrtId(crt.id); setSelectedBatchId(batch.id); }} className={`cursor-pointer rounded-lg border bg-white p-3 ${isActive && selectedBatchId === batch.id ? "border-blue-500 ring-2 ring-blue-100" : "border-slate-200 hover:border-blue-300"}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0"><p className="truncate font-medium text-slate-800">{batch.name || "Unnamed batch"}</p><p className="mt-1 text-[11px] text-slate-500">{typeof batch.capacity === "number" && batch.capacity > 0 ? `Capacity: ${batch.capacity}` : "No capacity limit"}</p></div>
+                        <span className="shrink-0 rounded bg-blue-50 px-2 py-1 text-[11px] text-blue-700">Open</span>
+                      </div>
+                      <div className="mt-2 flex gap-2">
+                        <Link href={`/Admin/crt/${encodeURIComponent(crt.id)}/manage?batch=${encodeURIComponent(batch.id)}`} onClick={(e) => e.stopPropagation()} className="text-xs font-medium text-violet-700 hover:underline">Curriculum</Link>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); startEditBatch(batch, crt.id); }} className="text-xs text-slate-600 hover:underline">Edit</button>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); deleteBatch(batch.id, crt.id); }} disabled={deletingBatchId === batch.id} className="text-xs text-red-600 hover:underline disabled:opacity-50">{deletingBatchId === batch.id ? "Deleting..." : "Delete"}</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              </div>}
+            </section>
+          );
+            })}
+          </>
+        )}
+      </div>
+    </div>
+
+    <div className="hidden lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-semibold">CRT Batches / Sections</h2>
+            <h2 className="font-semibold">Selected Batch Tools</h2>
             <p className="text-sm text-slate-500">
               Create batches under a CRT program and assign CRT students to those
               batches.
@@ -2656,49 +2924,74 @@ export default function CRTManager() {
                   </>
                 ) : null;
               })()}
-            </div>
+            </div>  
           )}
         </div>
 
         {/* Step 3: Assign student (only when batch selected) */}
         {selectedCrtId && selectedBatchId && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/30 p-4">
+          <div className="hidden rounded-xl border border-emerald-200 bg-emerald-50/30 p-4">
             <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wider mb-3">Add to batch</p>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="flex-1 min-w-0">
-                <label className="sr-only">Select student</label>
-                <select
-                  value={selectedStudentToAssign}
-                  onChange={(e) => setSelectedStudentToAssign(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 shadow-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none"
-                >
-                  <option value="">Choose a student to add...</option>
-                  {availableForBatch.map((student) => (
-                    <option key={student.id} value={student.id}>
-                      {student.name || student.studentName || student.regdNo || "Unnamed"}
-                      {student.regdNo ? ` (${student.regdNo})` : ""}
-                    </option>
-                  ))}
-                  {availableForBatch.length === 0 && crtStudents.length > 0 && (
-                    <option value="" disabled>All eligible students are in this batch</option>
-                  )}
-                </select>
+            <input
+              type="search"
+              value={studentSearch}
+              onChange={(e) => setStudentSearch(e.target.value)}
+              placeholder="Search students by name, registration number or email..."
+              className="mb-3 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            />
+            <div className="rounded-lg border border-slate-200 bg-white">
+              <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={filteredAvailableForBatch.length > 0 && filteredAvailableForBatch.every((student) => selectedStudentIds.includes(student.id))}
+                    onChange={(e) => {
+                      setSelectedStudentIds((current) =>
+                        e.target.checked
+                          ? [...new Set([...current, ...filteredAvailableForBatch.map((student) => student.id)])]
+                          : current.filter((id) => !filteredAvailableForBatch.some((student) => student.id === id))
+                      );
+                    }}
+                    disabled={filteredAvailableForBatch.length === 0 || assigningStudentId === "bulk"}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  Select all visible students
+                </label>
+                <span className="text-xs text-slate-500">{selectedStudentIds.length} selected</span>
               </div>
-              <button
-                type="button"
-                onClick={() => assignStudentToBatch(selectedStudentToAssign)}
-                disabled={!selectedStudentToAssign || assigningStudentId === selectedStudentToAssign}
-                className="shrink-0 inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition"
-              >
-                {assigningStudentId === selectedStudentToAssign ? (
-                  <>
-                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" aria-hidden />
-                    Assigning...
-                  </>
+              <div className="max-h-56 divide-y divide-slate-100 overflow-y-auto">
+                {filteredAvailableForBatch.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-sm text-slate-500">
+                    {availableForBatch.length === 0 ? "All eligible students are in this batch." : "No students match your search."}
+                  </p>
                 ) : (
-                  "Assign to batch"
+                  filteredAvailableForBatch.map((student) => (
+                    <label key={student.id} className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={selectedStudentIds.includes(student.id)}
+                        onChange={() => setSelectedStudentIds((current) => current.includes(student.id) ? current.filter((id) => id !== student.id) : [...current, student.id])}
+                        disabled={assigningStudentId === "bulk"}
+                        className="h-4 w-4 rounded border-slate-300"
+                      />
+                      <span className="min-w-0 text-sm text-slate-800">
+                        <span className="block truncate font-medium">{student.name || student.studentName || "Unnamed"}</span>
+                        <span className="block truncate text-xs text-slate-500">{[student.regdNo, student.email].filter(Boolean).join(" · ") || "No details"}</span>
+                      </span>
+                    </label>
+                  ))
                 )}
-              </button>
+              </div>
+              <div className="flex justify-end border-t border-slate-200 px-3 py-2">
+                <button
+                  type="button"
+                  onClick={assignSelectedStudentsToBatch}
+                  disabled={selectedStudentIds.length === 0 || assigningStudentId === "bulk"}
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {assigningStudentId === "bulk" ? "Assigning..." : `Assign ${selectedStudentIds.length || "selected"} to batch`}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -2720,28 +3013,79 @@ export default function CRTManager() {
         {/* Two columns: Can add / In batch */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
           <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-semibold text-slate-800">
-                {selectedBatchId ? "Can add to batch" : "Eligible students"}
-              </h3>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                {selectedBatchId ? availableForBatch.length : crtStudents.length}
-              </span>
+            <div className="px-4 py-3 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-semibold text-slate-800">
+                  {selectedBatchId ? "Can add to batch" : "Eligible students"}
+                </h3>
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                  {selectedBatchId ? filteredAvailableForBatch.length : crtStudents.length}
+                </span>
+              </div>
+              {selectedBatchId && (
+                <div className="mt-2 space-y-2">
+                  <input
+                    type="search"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Search same-college students..."
+                    className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={filteredAvailableForBatch.length > 0 && filteredAvailableForBatch.every((student) => selectedStudentIds.includes(student.id))}
+                        onChange={(e) => {
+                          setSelectedStudentIds((current) =>
+                            e.target.checked
+                              ? [...new Set([...current, ...filteredAvailableForBatch.map((student) => student.id)])]
+                              : current.filter((id) => !filteredAvailableForBatch.some((student) => student.id === id))
+                          );
+                        }}
+                        disabled={filteredAvailableForBatch.length === 0 || assigningStudentId === "bulk"}
+                        className="h-4 w-4 rounded border-slate-300"
+                      />
+                      Select all visible
+                    </label>
+                    <span className="text-[11px] text-slate-500">Same college · {selectedStudentIds.length} selected</span>
+                    <button
+                      type="button"
+                      onClick={assignSelectedStudentsToBatch}
+                      disabled={selectedStudentIds.length === 0 || assigningStudentId === "bulk"}
+                      className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {assigningStudentId === "bulk" ? "Assigning..." : "Assign selected"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="p-3 max-h-72 overflow-y-auto">
               {selectedBatchId ? (
-                availableForBatch.length === 0 ? (
+                filteredAvailableForBatch.length === 0 ? (
                   <div className="py-8 text-center">
-                    <p className="text-sm text-slate-500">No one left to add.</p>
-                    <p className="text-xs text-slate-400 mt-1">All eligible students are in this batch.</p>
+                    <p className="text-sm text-slate-500">
+                      {availableForBatch.length === 0 ? "No one left to add." : "No students match your search."}
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {availableForBatch.length === 0 ? "All eligible students are in this batch." : "Try another search term."}
+                    </p>
                   </div>
                 ) : (
                   <ul className="space-y-2">
-                    {availableForBatch.map((student) => (
+                    {filteredAvailableForBatch.map((student) => (
                       <li
                         key={student.id}
                         className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/50 p-3 hover:border-emerald-200 hover:bg-emerald-50/30 transition"
                       >
+                        <input
+                          type="checkbox"
+                          checked={selectedStudentIds.includes(student.id)}
+                          onChange={() => setSelectedStudentIds((current) => current.includes(student.id) ? current.filter((id) => id !== student.id) : [...current, student.id])}
+                          disabled={assigningStudentId === "bulk"}
+                          className="h-4 w-4 shrink-0 rounded border-slate-300"
+                        />
                         <div className="min-w-0 flex-1">
                           <p className="font-medium text-slate-800 truncate">
                             {student.name || student.studentName || "Unnamed"}
