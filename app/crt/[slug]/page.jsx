@@ -1,7 +1,6 @@
 "use client";
 import { useParams } from "next/navigation";
 import { useState, useEffect } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import CheckAuth from "../../../lib/CheckAuth";
 import { firestoreHelpers } from "../../../lib/firebase";
@@ -33,6 +32,23 @@ function slugifyCourse(name) {
     .replace(/[^a-z0-9-]/g, "");
 }
 
+function normalizeCrtImageUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "/LmsImg.jpg";
+
+  const driveFileMatch = raw.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+  if (driveFileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileMatch[1])}&sz=w1600`;
+  }
+
+  const driveOpenMatch = raw.match(/[?&]id=([^&]+)/i);
+  if (/drive\.google\.com/i.test(raw) && driveOpenMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveOpenMatch[1])}&sz=w1600`;
+  }
+
+  return raw;
+}
+
 function programFromCrtDoc(id, data) {
   if (!data) return null;
   const iconKey = data.iconKey === "cpu" ? "cpu" : "code";
@@ -41,7 +57,7 @@ function programFromCrtDoc(id, data) {
     title: data.name || id,
     description: data.description || "",
     duration: data.duration || "12–16 weeks",
-    image: data.image || "/LmsImg.jpg",
+    image: normalizeCrtImageUrl(data.image || data.imageUrl || data.imageURL),
     iconKey,
     totalHours: typeof data.totalHours === "number" ? data.totalHours : 400,
     commonHours: typeof data.commonHours === "number" ? data.commonHours : 200,
@@ -341,13 +357,12 @@ export default function CRTProgramDetailPage() {
         {/* Hero – full bleed */}
         <header className="relative w-full mt-[-70px] min-h-[50vh] sm:min-h-[55vh] flex flex-col justify-end overflow-hidden">
           <div className="absolute inset-0">
-            <Image
+            {/* External admin-provided URLs (including Google Drive) need a native image element. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
               src={imageError ? "/LmsImg.jpg" : program.image}
               alt={program.title}
-              fill
-              sizes="100vw"
-              className="object-cover"
-              priority
+              className="h-full w-full object-cover"
               onError={() => setImageError(true)}
             />
             <div className="absolute inset-0 bg-gradient-to-t from-slate-900/90 via-slate-900/40 to-transparent" />

@@ -212,7 +212,7 @@ export default function CRTManager() {
     );
   }, [allCrtCourses, courseSearch]);
 
-  const coursesPerPage = 6;
+  const coursesPerPage = 9;
   const totalCoursePages = Math.max(
     1,
     Math.ceil(filteredAssignCourses.length / coursesPerPage)
@@ -1797,7 +1797,7 @@ export default function CRTManager() {
       </div>
 
       <div>
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-2 flex items-center justify-between gap-3">
           <h2 className="font-semibold">Assign Courses to CRT</h2>
           {selectedCourseIds.length > 0 && (
             <span className="text-xs px-2 py-1 rounded bg-slate-100">

@@ -23,6 +23,23 @@ const STYLE_BY_ICON = {
   cpu: { iconBg: "bg-violet-100", iconColor: "text-violet-600", bg: "bg-violet-50" },
 };
 
+function normalizeCrtImageUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "/LmsImg.jpg";
+
+  const driveFileMatch = raw.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+  if (driveFileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileMatch[1])}&sz=w1600`;
+  }
+
+  const driveOpenMatch = raw.match(/[?&]id=([^&]+)/i);
+  if (/drive\.google\.com/i.test(raw) && driveOpenMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveOpenMatch[1])}&sz=w1600`;
+  }
+
+  return raw;
+}
+
 function mapCrtToProgram(doc) {
   const d = doc.data();
   const id = doc.id;
@@ -38,7 +55,7 @@ function mapCrtToProgram(doc) {
     title: d.name || id,
     description: d.description || "",
     duration: d.duration || "12–16 weeks",
-    image: d.image || "/LmsImg.jpg",
+    image: normalizeCrtImageUrl(d.image || d.imageUrl || d.imageURL),
     iconKey,
     icon: ICON_MAP[iconKey] || CodeBracketIcon,
     ...style,
@@ -155,12 +172,13 @@ export default function CRTPage() {
                         showCourses ? "opacity-0 scale-105 pointer-events-none" : "opacity-100 group-hover:opacity-0 group-hover:scale-105"
                       }`}
                     >
-                      <Image
+                      {/* External admin-provided URLs (including Google Drive) need a native image element. */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
                         src={imageErrors[program.id] ? "/LmsImg.jpg" : program.image}
                         alt={program.title}
-                        fill
-                        sizes="(max-width: 768px) 100vw, 55vw"
-                        className="object-cover transition-transform duration-500 group-hover:scale-110"
+                        className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                        loading="lazy"
                         onError={() => setImageErrors((prev) => ({ ...prev, [program.id]: true }))}
                       />
                     </div>

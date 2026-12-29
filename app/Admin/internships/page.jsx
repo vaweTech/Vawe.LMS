@@ -44,6 +44,7 @@ export default function InternshipManager() {
   });
 
   const [courses, setCourses] = useState([]);
+  const [masterCoursePage, setMasterCoursePage] = useState(1);
   const [internshipStudents, setInternshipStudents] = useState([]);
   const [assignedInternshipStudents, setAssignedInternshipStudents] = useState([]);
   const [assigningStudentId, setAssigningStudentId] = useState("");
@@ -58,6 +59,22 @@ export default function InternshipManager() {
     () => internships.find((i) => i.id === selectedInternshipId) || null,
     [internships, selectedInternshipId]
   );
+
+  const masterCoursesPerPage = 15;
+  const masterCoursePageCount = Math.max(
+    1,
+    Math.ceil(courses.length / masterCoursesPerPage)
+  );
+  const visibleMasterCourses = useMemo(() => {
+    const start = (masterCoursePage - 1) * masterCoursesPerPage;
+    return courses.slice(start, start + masterCoursesPerPage);
+  }, [courses, masterCoursePage]);
+
+  useEffect(() => {
+    if (masterCoursePage > masterCoursePageCount) {
+      setMasterCoursePage(masterCoursePageCount);
+    }
+  }, [masterCoursePage, masterCoursePageCount]);
 
   const assignedStudentIds = useMemo(
     () => new Set(assignedInternshipStudents.map((s) => s.studentId)),
@@ -894,8 +911,8 @@ useEffect(() => {
 
       
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {courses.map((c) => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {visibleMasterCourses.map((c) => (
           <div
             key={c.id}
             className="border rounded-lg p-3 flex flex-col justify-between"
@@ -931,6 +948,29 @@ useEffect(() => {
           </div>
         ))}
       </div>
+      {courses.length > masterCoursesPerPage && (
+        <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-4">
+          <button
+            type="button"
+            onClick={() => setMasterCoursePage((page) => Math.max(1, page - 1))}
+            disabled={masterCoursePage === 1}
+            className="px-3 py-2 rounded-md bg-slate-100 text-sm disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <span className="text-xs text-slate-500">
+            Page {masterCoursePage} of {masterCoursePageCount}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMasterCoursePage((page) => Math.min(masterCoursePageCount, page + 1))}
+            disabled={masterCoursePage === masterCoursePageCount}
+            className="px-3 py-2 rounded-md bg-slate-100 text-sm disabled:opacity-50"
+          >
+            Next
+          </button>
+        </div>
+      )}
     </div>
 
     <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4">
